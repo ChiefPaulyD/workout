@@ -115,3 +115,110 @@ export function checkBackup(d) {
   if (!ok) throw new Error('This file is not a workout backup.');
   return d;
 }
+
+/* ---------- home dashboard ---------- */
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const past = (sessions, today) => sessions.filter((s) => s.date <= today);
+
+export function counts(sessions, today) {
+  const n = (len) => past(sessions, today).filter((s) => s.date.slice(0, len) === today.slice(0, len)).length;
+  return { month: n(7), year: n(4) };
+}
+
+/** Workouts per month, oldest first, ending this month and starting no earlier than the first workout. */
+export function perMonth(sessions, today, max = 8) {
+  const done = past(sessions, today).map((s) => s.date.slice(0, 7)), out = [];
+  let [y, m] = today.split('-').map(Number);
+  const first = done.reduce((a, b) => (a < b ? a : b), today.slice(0, 7));
+  for (let i = 0; i < max; i++) {
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    if (key < first) break;
+    out.unshift({ month: key, n: done.filter((d) => d === key).length });
+    if (--m === 0) { m = 12; y -= 1; }
+  }
+  return out;
+}
+
+/** One score per exercise per workout: the average estimated max of its sets.
+ *  A jump of more than half between two workouts means different equipment (or a typo), so it starts a new key. */
+function scores(sessions, exercises, type, today) {
+  const out = [];
+  for (const ex of exercises) {
+    if (ex.type !== type) continue;
+    let part = 0, prev = null;
+    for (const h of exerciseHistory(past(sessions, today), ex.id)) {
+      const v = mean(h.sets.filter(isLogged).map((s) => e1rm(s.kg, s.reps)));
+      if (!(v > 0)) continue;
+      if (prev && Math.max(v / prev, prev / v) > 1.5) part += 1;
+      prev = v;
+      out.push({ key: `${ex.id}#${part}`, date: h.date, v });
+    }
+  }
+  return out;
+}
+
+/** Average change in % between the last 4 weeks and the 4 before. Each exercise is only compared with itself. */
+export function strengthChange(sessions, exercises, type, today) {
+  const by = new Map();
+  for (const s of scores(sessions, exercises, type, today)) {
+    const age = daysBetween(s.date, today);
+    if (age >= 56) continue;
+    if (!by.has(s.key)) by.set(s.key, [[], []]);
+    by.get(s.key)[age < 28 ? 0 : 1].push(s.v);
+  }
+  const ch = [...by.values()].filter(([a, b]) => a.length && b.length).map(([a, b]) => (mean(a) / mean(b) - 1) * 100);
+  return ch.length ? mean(ch) : null;
+}
+
+/** Strength per month in % against the first month shown. Fits one level per exercise and one per month,
+ *  so changing which exercises you do doesn't move the line. */
+export function strengthTrend(sessions, exercises, type, today, max = 12) {
+  let rows = scores(sessions, exercises, type, today).map((s) => ({ k: s.key, m: s.date.slice(0, 7), y: Math.log(s.v) }));
+  if (!rows.length) return [];
+  const [ty, tm] = today.split('-').map(Number), idx = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5));
+  rows = rows.filter((r) => idx(r.m) > ty * 12 + tm - max);
+  if (!rows.length) return [];
+  // Keep only months that share exercises, directly or in a chain, with the latest one.
+  const months = new Set([rows.reduce((a, r) => (r.m > a ? r.m : a), '')]), keys = new Set();
+  for (let size = -1; size !== months.size + keys.size;) {
+    size = months.size + keys.size;
+    for (const r of rows) if (months.has(r.m) || keys.has(r.k)) { months.add(r.m); keys.add(r.k); }
+  }
+  rows = rows.filter((r) => months.has(r.m));
+  const level = { k: {}, m: {} };
+  const fit = (a, b) => {
+    const g = {};
+    for (const r of rows) (g[r[a]] ||= []).push(r.y - (level[b][r[b]] || 0));
+    for (const i in g) level[a][i] = mean(g[i]);
+  };
+  for (let i = 0; i < 400; i++) { fit('k', 'm'); fit('m', 'k'); }
+  const list = [...months].sort();
+  return list.map((m) => ({ month: m, pct: (Math.exp(level.m[m] - level.m[list[0]]) - 1) * 100 }));
+}
+
+/** Exercises done in the last 6 weeks with at least one set that goes heavier next time. */
+export function movingUp(sessions, exercises, today) {
+  const out = [];
+  for (const ex of exercises) {
+    if (ex.hidden) continue;
+    const last = lastSets(past(sessions, today), ex.id);
+    const date = last.reduce((a, l) => (l && l.date > a ? l.date : a), '');
+    if (!date || daysBetween(date, today) > 42) continue;
+    const sets = last.flatMap((l, i) => { const s = suggest(ex, l); return s.increase ? [{ set: i + 1, from: s.from, to: s.kg }] : []; });
+    if (sets.length) out.push({ ex, date, sets });
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date) || b.sets.length - a.sets.length);
+}
+
+/** Exercises whose last 3 workouts didn't beat the best before them, and that aren't about to go heavier. */
+export function stuck(sessions, exercises, today) {
+  const rising = new Set(movingUp(sessions, exercises, today).map((x) => x.ex.id)), out = [];
+  for (const ex of exercises) {
+    if (ex.hidden || rising.has(ex.id)) continue;
+    const h = exerciseHistory(past(sessions, today), ex.id);
+    if (h.length < 4 || daysBetween(h.at(-1).date, today) > 60) continue;
+    const before = h.slice(0, -3).reduce((a, x) => (x.best > a.best ? x : a));
+    if (h.slice(-3).every((x) => x.best <= before.best + 1e-9)) out.push({ ex, since: before.date });
+  }
+  return out.sort((a, b) => a.since.localeCompare(b.since));
+}

@@ -4,18 +4,23 @@ import * as od from './onedrive.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const theme = window.appTheme; // theme.js, loaded first so the right colours show immediately
 const view = $('#view'), sheetRoot = $('#sheet-root');
 
 const PATHS = {
-  gear: '<path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/>',
+  gear: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M7 7l10 10M17 7L7 17"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
   chev: '<path d="M9.5 6l6 6-6 6"/>', check: '<path d="M6 12.5l4 4 8-9"/>',
   bell: '<path d="M4 9v6M7 6.5v11M17 6.5v11M20 9v6M7 12h10"/>', list: '<path d="M8.5 7H20M8.5 12H20M8.5 17H20M4.5 7h.01M4.5 12h.01M4.5 17h.01"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
-  upper: '<path d="M4 9v6M7 6.5v11M17 6.5v11M20 9v6M7 12h10"/>',
-  lower: '<path d="M8 3.5h8l1 8-1.5 9M8 3.5l-1 8 1.5 9M12 8l-.6 12.5M12 8l.6 12.5"/>',
 };
 const icon = (n, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[n]}</svg>`;
+// Solid body icons. --cut is the colour of the thin lines inside them.
+const BODY = {
+  upper: ['-2 0 104 100', '<g fill="currentColor"><path d="M50.3 26H41C40 30 37 31 33 31C29 31 27 33 26 36C25 25 16 22 12 29C12 25 13 22 15 20C21 19 22 11 17 8C12 5 6 8 6.500 14C6 18 4 21 2.500 26C-1 35 -1 42 1 48C4 56 11 59 17 58C22 59 26 57 28 54C28 63 32 70 36 77C38 81 38 85 37 90C37 92 38 93 40 93H50.3Z"/><path d="M26 37C31 40 32 46 29 52M31 50C35 58 45 58 49 53" fill="none" stroke="var(--cut)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(100 0) scale(-1 1)"><path d="M50.3 26H41C40 30 37 31 33 31C29 31 27 33 26 36C25 25 16 22 12 29C12 25 13 22 15 20C21 19 22 11 17 8C12 5 6 8 6.500 14C6 18 4 21 2.500 26C-1 35 -1 42 1 48C4 56 11 59 17 58C22 59 26 57 28 54C28 63 32 70 36 77C38 81 38 85 37 90C37 92 38 93 40 93H50.3Z"/><path d="M26 37C31 40 32 46 29 52M31 50C35 58 45 58 49 53" fill="none" stroke="var(--cut)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g><path d="M50 40V56" fill="none" stroke="var(--cut)" stroke-width="2.6" stroke-linecap="round"/></g>'],
+  lower: ['0 0 100 102', '<g fill="currentColor"><path d="M26 43H43.500C43.500 50 42 56 41 62C43 70 42 79 39.500 87L40 94C40 96 39 97 37 97H26C24 97 23 95 25 93L31 87C28 78 27 70 29 62C28 56 26 50 26 43Z"/><g transform="translate(100 0) scale(-1 1)"><path d="M26 43H43.500C43.500 50 42 56 41 62C43 70 42 79 39.500 87L40 94C40 96 39 97 37 97H26C24 97 23 95 25 93L31 87C28 78 27 70 29 62C28 56 26 50 26 43Z"/></g><path d="M29 5H71C73 5 74 6 74.500 8L79 36C79 38 78 39 76 39H56C54 39 53.500 38 53 36L50 24L47 36C46.500 38 46 39 44 39H24C22 39 21 38 21 36L25.500 8C26 6 27 5 29 5Z"/></g>'],
+};
+const bodyIcon = (t, size = 54) => `<svg width="${size}" height="${size}" viewBox="${BODY[t][0]}" aria-hidden="true">${BODY[t][1]}</svg>`;
 const ring = (done, total, size = 26, color = 'var(--tint)', track = 'var(--line)') => {
   const c = 2 * Math.PI * 10;
   const full = total && done >= total;
@@ -59,24 +64,60 @@ function render() {
   if (!db.active) logging = false;
   document.body.classList.toggle('logging', logging);
   view.innerHTML = logging ? workoutView() : { home: homeView, history: historyView, exercises: exercisesView }[tab]();
+  renderDock();
+  renderIsland();
+}
+const lastOf = (t) => L.newestFirst(db.sessions).find((s) => s.type === t)?.date;
+function renderDock() {
+  menu(false);
   $('#tabs').innerHTML = [['home', 'bell', 'Workout'], ['history', 'clock', 'History'], ['exercises', 'list', 'Exercises']]
     .map(([id, ic, label]) => `<button data-act="tab" data-id="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`).join('');
-  renderIsland();
+  $('#plus').setAttribute('aria-label', db.active ? 'Add exercise to this workout' : 'Start a workout');
+  $('#menu').innerHTML = ['upper', 'lower'].map((t) => `<button data-act="new" data-id="${t}">${bodyIcon(t)}<span><b>${cap(t)}</b><span class="sub">${ago(lastOf(t))}</span></span></button>`).join('');
+}
+function menu(open) {
+  document.body.classList.toggle('menu-open', open);
+  $('#plus').setAttribute('aria-expanded', open);
+  view.inert = open || !!sheet;
 }
 const go = (fn) => { fn(); render(); scrollTo(0, 0); };
 
 const sessionRow = (s) => `<button class="row" data-act="session" data-id="${esc(s.id)}"><span class="grow"><span class="title">${fmtDate(s.date)}</span><br><span class="sub">${cap(s.type)} · ${plural(s.entries.length, 'exercise')}</span></span><span class="chev">${icon('chev', 18)}</span></button>`;
 
+const pct = (v) => { const r = Math.round(v); return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)}%`; };
+const monthName = (m, o = { month: 'short' }) => fmtDate(m + '-01', o);
+const joinSets = (a) => (a.length === 1 ? `Set ${a[0]}` : `Sets ${a.slice(0, -1).join(', ')} and ${a.at(-1)}`);
+
+function trendLine(t, points) {
+  const W = 302, H = 66, pad = 6;
+  const v = points.map((p) => p.pct), lo = Math.min(0, ...v), hi = Math.max(0, ...v), span = Math.max(hi - lo, 5);
+  const X = (i) => pad + (i / (points.length - 1)) * (W - 2 * pad), Y = (y) => H - pad - ((y - lo) / span) * (H - 2 * pad);
+  const from = monthName(points[0].month), text = `${cap(t)}, ${pct(v.at(-1))} since ${from}`;
+  return `<div class="trend"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${text}"><path d="M0 ${Y(0)}H${W}" stroke="var(--line)"/><polyline points="${v.map((y, i) => `${X(i).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--tint)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(v.length - 1)}" cy="${Y(v.at(-1)).toFixed(1)}" r="4.5" fill="var(--tint)" stroke="var(--card)" stroke-width="2"/></svg><div class="ends"><span>${from}</span><span>${text}</span></div></div>`;
+}
+
+function dashboard() {
+  const now = today(), S = db.sessions, E = db.exercises;
+  const n = L.counts(S, now), months = L.perMonth(S, now), top = Math.max(1, ...months.map((m) => m.n));
+  const change = (t) => { const c = L.strengthChange(S, E, t, now); return `<div>${c == null ? '<b class="none">–</b>' : `<b class="num">${pct(c)}</b>`}<span class="sub">${cap(t)}</span></div>`; };
+  const trends = ['upper', 'lower'].map((t) => [t, L.strengthTrend(S, E, t, now)]).filter(([, p]) => p.length > 1);
+  const up = L.movingUp(S, E, now).slice(0, 5), stuck = L.stuck(S, E, now).slice(0, 5);
+  const badge = ({ ex, sets }) => (sets.some((x) => x.to == null) ? 'Go heavier' : ex.mode === 'step' ? `+${ex.step} kg` : sets.length === 1 ? `${sets[0].from} → ${sets[0].to} kg` : 'Next weight');
+  const row = (ex, sub, end = '') => `<button class="row" data-act="exercise" data-id="${esc(ex.id)}"><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub num">${sub}</span></span>${end}</button>`;
+  return `<div class="tiles"><div class="card"><b class="num">${n.month}</b><span class="sub">this month</span></div><div class="card"><b class="num">${n.year}</b><span class="sub">this year</span></div></div>
+  <div class="card pad"><b class="lab">Strength</b><div class="sub">Last 4 weeks against the 4 before</div><div class="duo">${change('upper')}${change('lower')}</div>${trends.map(([t, p]) => trendLine(t, p)).join('')}</div>
+  <div class="card pad"><b class="lab">Workouts per month</b><div class="bars">${months.map((m) => `<div class="${m.month === now.slice(0, 7) ? 'now' : ''}"><em>${m.n}</em><i style="height:${Math.max(2, Math.round((m.n / top) * 65))}px"></i><span>${monthName(m.month)}</span></div>`).join('')}</div></div>
+  ${up.length ? `<h2>Moving up next time</h2><div class="card">${up.map((x) => row(x.ex, joinSets(x.sets.map((y) => y.set)), `<span class="kg num">${badge(x)}</span>`)).join('')}</div>` : ''}
+  ${stuck.length ? `<h2>Stuck</h2><div class="card">${stuck.map((x) => row(x.ex, `No new best since ${fmtDate(x.since, { day: 'numeric', month: 'short' })}`)).join('')}</div>` : ''}`;
+}
+
 function homeView() {
-  const list = L.newestFirst(db.sessions);
-  const lastOf = (t) => list.find((s) => s.type === t)?.date;
   const st = od.status();
   return `<div class="head"><h1>Workout</h1><button class="round glass" data-act="settings" aria-label="Settings">${icon('gear')}</button></div>
-  ${db.active ? `<div class="card"><button class="row" data-act="resume">${ring(doneCount(), db.active.entries.length)}<span class="grow"><b>${cap(db.active.type)} in progress</b><br><span class="sub">${doneCount()} of ${plural(db.active.entries.length, 'exercise')} done</span></span><span class="tintc">Continue</span></button></div>`
-    : `<div class="start">${['upper', 'lower'].map((t) => `<button data-act="new" data-id="${t}">${icon(t, 34)}<span><b>${t === 'upper' ? 'Upper' : 'Lower'}</b><span class="sub">${lastOf(t) ? ago(lastOf(t)) : 'Start first one'}</span></span></button>`).join('')}</div>`}
-  ${st.needsSignIn ? `<div class="card" style="margin-top:12px"><button class="row" data-act="od-connect"><span class="grow">Backup is waiting<br><span class="sub">Sign in to OneDrive to finish it</span></span><span class="tintc">Sign in</span></button></div>` : ''}
-  ${list.length ? `<h2>Recent</h2><div class="card">${list.slice(0, 4).map(sessionRow).join('')}</div>`
-    : `<h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.configured ? '<button class="row tintc" data-act="od-connect">Restore from OneDrive</button>' : ''}</div>`}`;
+  ${db.active ? `<div class="card gap"><button class="row" data-act="resume">${ring(doneCount(), db.active.entries.length)}<span class="grow"><b>${cap(db.active.type)} in progress</b><br><span class="sub">${doneCount()} of ${plural(db.active.entries.length, 'exercise')} done</span></span><span class="tintc">Continue</span></button></div>` : ''}
+  ${st.needsSignIn ? `<div class="card gap"><button class="row" data-act="od-connect"><span class="grow">Backup is waiting<br><span class="sub">Sign in to OneDrive to finish it</span></span><span class="tintc">Sign in</span></button></div>` : ''}
+  ${db.sessions.length ? dashboard()
+    : `<div class="card empty">Tap + to log your first workout.</div><h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.configured ? '<button class="row tintc" data-act="od-connect">Restore from OneDrive</button>' : ''}</div>`}`;
 }
 
 function historyView() {
@@ -189,7 +230,7 @@ function finishWorkout() {
 function openSheet(s) { if (!sheet) sheetReturn = document.activeElement; sheet = s; renderSheet(true); }
 function closeSheet() {
   sheet = null; sheetRoot.innerHTML = ''; document.body.classList.remove('locked');
-  for (const el of [view, $('#tabs'), $('#island-slot')]) el.inert = false;
+  for (const el of [view, $('#dock'), $('#island-slot')]) el.inert = false;
   if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
 }
 function renderSheet(first) {
@@ -198,7 +239,7 @@ function renderSheet(first) {
   sheetRoot.innerHTML = `<div class="scrim" data-act="close"></div><section class="sheet ${tall ? 'tall' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-head"><button class="round" data-act="close" aria-label="Close">${icon('x', 22)}</button><span>${esc(title)}</span><span></span></div><div class="sheet-body">${body}</div>${foot ? `<div class="sheet-foot">${foot}</div>` : ''}</section>`;
   if (!first) { $('.scrim', sheetRoot).style.animation = 'none'; $('.sheet', sheetRoot).style.animation = 'none'; $('.sheet-body', sheetRoot).scrollTop = scroll; }
   document.body.classList.add('locked');
-  for (const el of [view, $('#tabs'), $('#island-slot')]) el.inert = true;
+  for (const el of [view, $('#dock'), $('#island-slot')]) el.inert = true;
   if (first) $('.sheet-head button', sheetRoot).focus({ preventScroll: true, focusVisible: false });
 }
 
@@ -270,7 +311,8 @@ const SHEETS = {
     const st = od.status();
     return {
       title: 'Settings',
-      body: `<h2 style="margin-top:8px">OneDrive backup</h2><div class="card">${!st.configured ? '<div class="row"><span class="grow">Not set up yet<br><span class="sub">Needs the one-time Microsoft setup described in the README.</span></span></div>'
+      body: `<h2 style="margin-top:8px">Appearance</h2>${segment('theme', theme.get(), [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}
+      <h2>OneDrive backup</h2><div class="card">${!st.configured ? '<div class="row"><span class="grow">Not set up yet<br><span class="sub">Needs the one-time Microsoft setup described in the README.</span></span></div>'
         : !st.connected ? '<button class="row tintc" data-act="od-connect">Connect OneDrive</button>'
         : `<div class="row"><span class="grow">${st.needsSignIn ? 'Sign-in needed' : st.pending ? 'Waiting to back up' : 'Up to date'}<br><span class="sub">${st.lastBackup ? `Last backup ${new Date(st.lastBackup).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'No backup yet'}</span></span></div><button class="row tintc" data-act="od-now">Back up now</button><button class="row tintc" data-act="od-restore">Restore from OneDrive</button><button class="row redc" data-act="od-off">Disconnect</button>`}</div>
       ${st.connected ? '<p class="note">Saved after every workout in OneDrive › Apps, in this app\'s folder.</p>' : ''}
@@ -342,7 +384,10 @@ const ACT = {
   tab: (id) => go(() => { tab = id; }),
   settings: () => openSheet({ name: 'settings' }),
   close: () => { if (sheet?.back) { sheet = sheet.back; renderSheet(); } else closeSheet(); },
-  new: (type) => openSheet({ name: 'pick', type, picked: [] }),
+  theme: (id) => { theme.set(id); renderSheet(); },
+  plus: () => { if (db.active) { ACT.resume(); ACT.add(); } else menu(!document.body.classList.contains('menu-open')); },
+  'menu-close': () => menu(false),
+  new: (type) => { menu(false); openSheet({ name: 'pick', type, picked: [] }); },
   add: () => openSheet({ name: 'pick', type: db.active.type, picked: [], adding: true }),
   pick: (id) => { const p = sheet.picked, i = p.indexOf(id); i < 0 ? p.push(id) : p.splice(i, 1); renderSheet(); },
   'pick-done': () => {
@@ -447,7 +492,7 @@ document.addEventListener('input', (ev) => {
 // Tapping a filled box selects it, so typing replaces the value.
 document.addEventListener('focusin', (ev) => { if (ev.target.matches('.box, .inp.short')) requestAnimationFrame(() => ev.target.select()); });
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && sheet) ACT.close();
+  if (ev.key === 'Escape') { if (sheet) ACT.close(); else menu(false); }
   if (ev.key === 'Enter' && 'weight' in ev.target.dataset) ACT['w-add']();
 });
 // iOS scrolls fixed elements away while the keyboard is open; keep the pill visible.
