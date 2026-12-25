@@ -1,6 +1,6 @@
 import { db, save, exportData, replaceData } from './store.js';
 import * as L from './logic.js';
-import * as od from './onedrive.js';
+import * as gh from './github.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -112,12 +112,14 @@ function dashboard() {
 }
 
 function homeView() {
-  const st = od.status();
+  const st = gh.status(), left = st.expires && !st.needsKey ? L.daysBetween(today(), st.expires) : null;
+  const notice = st.needsKey ? ['gh-key', 'Backup is waiting', 'GitHub needs a new access key', 'Fix'] : st.needsChoice ? ['gh-check', 'Backup is waiting', 'Choose which copy to keep', 'Choose']
+    : left != null && left <= 14 ? ['gh-key', 'Backup key expires soon', `Make a new one by ${fmtDate(st.expires, { day: 'numeric', month: 'short' })}`, 'Replace'] : null;
   return `<div class="head"><h1>Workout</h1><button class="round glass" data-act="settings" aria-label="Settings">${icon('gear')}</button></div>
   ${db.active ? `<div class="card gap"><button class="row" data-act="resume">${ring(doneCount(), db.active.entries.length)}<span class="grow"><b>${cap(db.active.type)} in progress</b><br><span class="sub">${doneCount()} of ${plural(db.active.entries.length, 'exercise')} done</span></span><span class="tintc">Continue</span></button></div>` : ''}
-  ${st.needsSignIn ? `<div class="card gap"><button class="row" data-act="od-connect"><span class="grow">Backup is waiting<br><span class="sub">Sign in to OneDrive to finish it</span></span><span class="tintc">Sign in</span></button></div>` : ''}
+  ${notice ? `<div class="card gap"><button class="row" data-act="${notice[0]}"><span class="grow">${notice[1]}<br><span class="sub">${notice[2]}</span></span><span class="tintc">${notice[3]}</span></button></div>` : ''}
   ${db.sessions.length ? dashboard()
-    : `<div class="card empty">Tap + to log your first workout.</div><h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.configured ? '<button class="row tintc" data-act="od-connect">Restore from OneDrive</button>' : ''}</div>`}`;
+    : `<div class="card empty">Tap + to log your first workout.</div><h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.connected ? '' : '<button class="row tintc" data-act="gh-key">Restore from GitHub</button>'}</div>`}`;
 }
 
 function historyView() {
@@ -223,7 +225,7 @@ function finishWorkout() {
   closeSheet();
   go(() => { logging = false; tab = 'home'; });
   toast('Workout saved');
-  od.backup(exportData, { mayRedirect: true });
+  gh.backup(exportData);
 }
 
 /* ---------- sheets ---------- */
@@ -308,15 +310,22 @@ const SHEETS = {
     };
   },
   settings() {
-    const st = od.status();
+    const st = gh.status(), when = (d) => new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     return {
       title: 'Settings',
       body: `<h2 style="margin-top:8px">Appearance</h2>${segment('theme', theme.get(), [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}
-      <h2>OneDrive backup</h2><div class="card">${!st.configured ? '<div class="row"><span class="grow">Not set up yet<br><span class="sub">Needs the one-time Microsoft setup described in the README.</span></span></div>'
-        : !st.connected ? '<button class="row tintc" data-act="od-connect">Connect OneDrive</button>'
-        : `<div class="row"><span class="grow">${st.needsSignIn ? 'Sign-in needed' : st.pending ? 'Waiting to back up' : 'Up to date'}<br><span class="sub">${st.lastBackup ? `Last backup ${new Date(st.lastBackup).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'No backup yet'}</span></span></div><button class="row tintc" data-act="od-now">Back up now</button><button class="row tintc" data-act="od-restore">Restore from OneDrive</button><button class="row redc" data-act="od-off">Disconnect</button>`}</div>
-      ${st.connected ? '<p class="note">Saved after every workout in OneDrive › Apps, in this app\'s folder.</p>' : ''}
+      <h2>Automatic backup</h2><div class="card">${!st.connected ? '<button class="row tintc" data-act="gh-key">Connect GitHub</button>'
+        : `<div class="row"><span class="grow">${st.needsKey ? 'New access key needed' : st.needsChoice ? 'Waiting for your choice' : st.pending ? 'Waiting to back up' : 'Up to date'}<br><span class="sub">${st.lastBackup ? `Last backup ${when(st.lastBackup)}` : 'No backup yet'}</span></span></div>${st.needsKey ? '' : `<button class="row tintc" data-act="${st.needsChoice ? 'gh-check' : 'gh-now'}">${st.needsChoice ? 'Choose which copy to keep' : 'Back up now'}</button><button class="row tintc" data-act="gh-restore">Restore from GitHub</button>`}<button class="row tintc" data-act="gh-key">Replace access key</button><button class="row redc" data-act="gh-off">${sheet.sure ? 'Tap again to disconnect' : 'Disconnect'}</button>`}</div>
+      <p class="note">${st.connected ? `Saved after every workout to your private repository ${esc(st.repo)}.${st.expires ? ` The key works until ${fmtDate(st.expires, { day: 'numeric', month: 'long', year: 'numeric' })}.` : ''}` : 'Saves a copy to your private GitHub repository after every workout.'}</p>
       <h2>File</h2><div class="card"><button class="row tintc" data-act="export">Export a copy</button><button class="row tintc" data-act="import">Import a file</button></div><p class="note">Importing replaces everything stored on this device.</p>`,
+    };
+  },
+  key(s) {
+    return {
+      title: 'GitHub access key',
+      body: `<div class="card"><label class="row"><input class="inp left" type="password" data-key autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your key" aria-label="GitHub access key"></label></div>
+      <p class="note">The key stays on this device. It is never included in a backup or an exported file.</p>${s.err ? `<p class="err" role="alert">${esc(s.err)}</p>` : ''}`,
+      foot: `<button class="primary" data-act="gh-connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Checking…' : 'Connect'}</button>`,
     };
   },
   confirm(s) {
@@ -372,7 +381,7 @@ function saveExercise() {
   const back = sheet.back;
   if (sheet.id) Object.assign(exById(sheet.id), rec);
   else { rec.id = uid(); db.exercises.push(rec); }
-  persist(); od.backup(exportData);
+  persist(); gh.backup(exportData);
   exTab = rec.type;
   if (back) { if (!sheet.id && back.type === rec.type) back.picked.push(rec.id); sheet = back; renderSheet(); render(); } else { closeSheet(); render(); }
 }
@@ -424,9 +433,9 @@ const ACT = {
     d.entries = d.entries.filter((e) => e.sets.some(L.isLogged));
     if (!d.entries.length) return toast('Keep at least one set, or delete the workout.');
     db.sessions[db.sessions.findIndex((x) => x.id === d.id)] = d;
-    persist(); od.backup(exportData); sheet = { name: 'session', id: d.id }; renderSheet(); render();
+    persist(); gh.backup(exportData); sheet = { name: 'session', id: d.id }; renderSheet(); render();
   },
-  'session-delete': () => { if (sure()) { db.sessions = db.sessions.filter((x) => x.id !== sheet.id); persist(); od.backup(exportData); closeSheet(); render(); } },
+  'session-delete': () => { if (sure()) { db.sessions = db.sessions.filter((x) => x.id !== sheet.id); persist(); gh.backup(exportData); closeSheet(); render(); } },
   'ex-tab': (id) => { exTab = id; render(); },
   exercise: (id) => openSheet({ name: 'exercise', id }),
   'ex-edit': () => { const ex = exById(sheet.id); sheet = { name: 'edit', id: ex.id, draft: structuredClone(ex), back: sheet }; renderSheet(); },
@@ -436,27 +445,42 @@ const ACT = {
   'w-add': () => { const v = L.parseNum($('[data-weight]', sheetRoot).value); if (v) L.learnWeight(sheet.draft, v); renderSheet(); $('[data-weight]', sheetRoot).focus(); },
   'w-del': (id) => { sheet.draft.weights = sheet.draft.weights.filter((w) => w !== +id); renderSheet(); },
   'ex-save': saveExercise,
-  'ex-hide': () => { const ex = exById(sheet.id); ex.hidden = !ex.hidden; persist(); od.backup(exportData); closeSheet(); render(); toast(ex.hidden ? 'Hidden. Its history is kept.' : 'Back in your lists'); },
+  'ex-hide': () => { const ex = exById(sheet.id); ex.hidden = !ex.hidden; persist(); gh.backup(exportData); closeSheet(); render(); toast(ex.hidden ? 'Hidden. Its history is kept.' : 'Back in your lists'); },
   export: exportFile,
   import: importFile,
   'confirm-yes': () => { const f = sheet.onYes; closeSheet(); f(); },
   'confirm-no': () => { const f = sheet.onNo; closeSheet(); f(); },
-  'od-connect': () => od.signIn(),
-  'od-now': async () => { await od.backup(exportData, { mayRedirect: true, now: true }); toast(od.status().pending ? 'Backup is still waiting' : 'Backed up to OneDrive'); },
-  'od-restore': async () => {
+  'gh-key': () => { if (sheet) closeSheet(); openSheet({ name: 'key' }); },
+  'gh-connect': async () => {
+    const mine = sheet, typed = $('[data-key]', sheetRoot).value;
+    mine.busy = true; mine.err = null; renderSheet();
     try {
-      const d = await od.download();
-      if (!d) return toast('No backup found in OneDrive.');
-      askRestore(d);
-    } catch (e) { if (e.signIn) od.signIn(); else toast("Couldn't reach OneDrive. Try again when you're online."); }
+      await gh.connect(typed);
+      if (sheet === mine) closeSheet();
+      render(); toast('GitHub connected');
+      await gh.check();
+    } catch (e) {
+      if (sheet !== mine) return;
+      mine.busy = false; mine.err = e instanceof gh.KeyProblem ? e.message : "Couldn't reach GitHub. Check your connection and try again."; renderSheet();
+      $('[data-key]', sheetRoot).value = typed;
+    }
   },
-  'od-off': () => { od.disconnect(); renderSheet(); render(); },
+  'gh-check': () => { if (sheet) closeSheet(); gh.check(); },
+  'gh-now': async () => { await gh.backup(exportData); if (gh.status().needsChoice) return ACT['gh-check'](); toast(gh.status().pending ? 'Backup is still waiting' : 'Backed up to GitHub'); },
+  'gh-restore': async () => {
+    try {
+      const d = await gh.download();
+      if (!d) return toast('No backup found on GitHub.');
+      askRestore(L.checkBackup(d), () => { gh.accept(); gh.backup(exportData); });
+    } catch (e) { toast(e instanceof gh.KeyProblem ? e.message : "Couldn't get the backup from GitHub."); }
+  },
+  'gh-off': () => { if (sure()) { gh.disconnect(); sheet.sure = false; renderSheet(); render(); } },
 };
 
 const describe = (d) => { const l = L.newestFirst(d.sessions)[0]; return `${plural(d.sessions.length, 'workout')}${l ? `, latest ${fmtDate(l.date, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`; };
 function applyData(d, msg) { const ok = replaceData(d); go(() => { tab = 'home'; }); toast(ok ? msg : "Couldn't save the imported data."); return ok; }
-function askRestore(d) {
-  openSheet({ name: 'confirm', title: 'Restore this backup?', text: `The backup has ${describe(d)}. This device has ${describe(db)}, which will be replaced.`, yes: 'Restore', onYes: () => applyData(d, 'Backup restored') });
+function askRestore(d, after) {
+  openSheet({ name: 'confirm', title: 'Restore this backup?', text: `The backup has ${describe(d)}. This device has ${describe(db)}, which will be replaced.`, yes: 'Restore', onYes: () => { if (applyData(d, 'Backup restored')) after(); } });
 }
 async function exportFile() {
   const file = new File([exportData()], `workout-${today()}.json`, { type: 'application/json' });
@@ -469,7 +493,7 @@ function importFile() {
   inp.onchange = async () => {
     try {
       const d = L.checkBackup(JSON.parse(await inp.files[0].text()));
-      const run = () => { if (applyData(d, `Imported ${plural(d.sessions.length, 'workout')}`)) od.backup(exportData); };
+      const run = () => { if (applyData(d, `Imported ${plural(d.sessions.length, 'workout')}`)) gh.backup(exportData); };
       if (db.sessions.length || db.active) openSheet({ name: 'confirm', title: 'Replace your data?', text: `The file has ${describe(d)}. This device has ${describe(db)}, which will be replaced.`, yes: 'Replace', onYes: run });
       else { if (sheet) closeSheet(); run(); }
     } catch { toast("That file isn't a workout backup."); }
@@ -502,15 +526,17 @@ if (vv) for (const e of ['resize', 'scroll']) vv.addEventListener(e, () => docum
 /* ---------- start ---------- */
 if (db.active) { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }
 render();
-od.onChange(() => { if (sheet?.name === 'settings') renderSheet(); if (!logging && tab === 'home') render(); });
-od.start(exportData, {
+gh.onChange(() => { if (sheet?.name === 'settings') renderSheet(); if (!logging && tab === 'home') render(); });
+gh.start(exportData, {
   localCount: () => db.sessions.length,
   onRemote: (d) => {
-    try { L.checkBackup(d); } catch { return toast("The OneDrive backup can't be read, so it was left alone."); }
-    if (!db.sessions.length) { applyData(d, 'Backup restored'); od.accept(); return; }
-    openSheet({ name: 'confirm', title: 'Backup found', text: `OneDrive has ${describe(d)}. This device has ${describe(db)}. Which one do you want to keep?`, yes: 'Keep this device', no: 'Use OneDrive backup',
-      onYes: () => { od.accept(); od.backup(exportData); }, onNo: () => { od.accept(); applyData(d, 'Backup restored'); } });
+    if (db.active) return; // never interrupt a workout; the home screen shows that a choice is waiting
+    try { L.checkBackup(d); } catch { return toast("The backup on GitHub can't be read, so it was left alone."); }
+    const same = JSON.stringify([d.exercises, d.sessions]) === JSON.stringify([db.exercises, db.sessions]);
+    if (same) { gh.accept(); gh.backup(exportData); return; }
+    if (!db.sessions.length) { if (applyData(d, 'Backup restored')) gh.accept(); return; }
+    openSheet({ name: 'confirm', title: 'Backup found', text: `GitHub has ${describe(d)}. This device has ${describe(db)}. Which one do you want to keep?`, yes: 'Keep this device', no: 'Use GitHub backup',
+      onYes: () => { gh.accept(); gh.backup(exportData); }, onNo: () => { if (applyData(d, 'Backup restored')) { gh.accept(); gh.backup(exportData); } } });
   },
-  onError: (m) => toast(m),
 });
 if ('serviceWorker' in navigator && !['localhost', '127.0.0.1'].includes(location.hostname)) navigator.serviceWorker.register('sw.js');

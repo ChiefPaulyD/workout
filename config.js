@@ -1,3 +1,3 @@
-// Paste the "Application (client) ID" from your Microsoft app registration here.
-// It is an identifier, not a password, so it is fine for it to be public. See README.md.
-export const MS_CLIENT_ID = '';
+// The private GitHub repository that holds the backup. The access key is never stored here:
+// it is typed into the app and stays on the phone.
+export const BACKUP_REPO = 'ChiefPaulyD/workout-data';
