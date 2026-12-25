@@ -539,4 +539,11 @@ gh.start(exportData, {
       onYes: () => { gh.accept(); gh.backup(exportData); }, onNo: () => { if (applyData(d, 'Backup restored')) { gh.accept(); gh.backup(exportData); } } });
   },
 });
-if ('serviceWorker' in navigator && !['localhost', '127.0.0.1'].includes(location.hostname)) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+  const hadApp = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // A new version is ready: load it now, unless a workout or a sheet is open. Then it appears at the next launch.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadApp && !logging && !sheet) location.reload(); });
+}
