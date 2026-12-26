@@ -106,6 +106,17 @@ export function elapsed(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+const LONG_GAP = 15 * 60e3;
+/** When a workout ended. After a long gap (Finish forgotten), it ended at the last logged set. */
+export const endTime = (active, now) => (active.lastSetAt && now - active.lastSetAt > LONG_GAP ? active.lastSetAt : now);
+
+/** "48 min", "1 h 05 min", or '' when the times aren't known (workouts from the spreadsheet). */
+export function duration(from, to) {
+  if (!from || !to || to < from) return '';
+  const m = Math.max(1, Math.round((to - from) / 60e3));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+
 /** Throws with a readable message when a file isn't one of our backups. */
 export function checkBackup(d) {
   const ok = d && d.app === 'workout' && Array.isArray(d.exercises) && Array.isArray(d.sessions)

@@ -1,6 +1,7 @@
 import { db, save, exportData, replaceData } from './store.js';
 import * as L from './logic.js';
 import * as gh from './github.js';
+import { cardGestures } from './gestures.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -9,9 +10,10 @@ const view = $('#view'), sheetRoot = $('#sheet-root');
 
 const PATHS = {
   gear: '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M7 7l10 10M17 7L7 17"/>', back: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M7 7l10 10M17 7L7 17"/>',
   chev: '<path d="M9.5 6l6 6-6 6"/>', check: '<path d="M6 12.5l4 4 8-9"/>',
   bell: '<path d="M4 9v6M7 6.5v11M17 6.5v11M20 9v6M7 12h10"/>', list: '<path d="M8.5 7H20M8.5 12H20M8.5 17H20M4.5 7h.01M4.5 12h.01M4.5 17h.01"/>',
+  trash: '<path d="M5 7h14M10 7V4.8h4V7M7 7l.8 12.2h8.4L17 7M10.3 10.5v5.5M13.7 10.5v5.5"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
 };
 const icon = (n, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -40,9 +42,9 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const exById = (id) => db.exercises.find((x) => x.id === id);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const range = (ex) => `${ex.min}–${ex.max} reps`;
-const setText = (s) => (L.isLogged(s) ? `${s.kg} × ${s.reps}` : '–');
+const setText = (s) => (L.isLogged(s) ? `${s.kg} kg × ${s.reps}` : '–');
 
-let tab = 'home', logging = false, exTab = 'upper', openEx = null, islandOpen = false, sheet = null, sheetReturn = null;
+let tab = 'home', logging = false, exTab = 'upper', openEx = null, pillOpen = false, sheet = null, sheetReturn = null;
 
 function persist() {
   if (!save()) toast("Couldn't save. Your phone's storage for this app is full.");
@@ -60,16 +62,24 @@ function toast(text, action, fn) {
 }
 
 /* ---------- main render ---------- */
+let drawn = null;
 function render() {
   if (!db.active) logging = false;
   document.body.classList.toggle('logging', logging);
-  view.innerHTML = logging ? workoutView() : { home: homeView, history: historyView, exercises: exercisesView }[tab]();
+  const html = logging ? workoutView() : { home: homeView, history: historyView, exercises: exercisesView }[tab]();
+  // Drawing the same page again would interrupt scrolling. The workout screen changes as you type, so it is always redrawn.
+  if (logging || html !== drawn) view.innerHTML = html;
+  drawn = logging ? null : html;
+  if (logging) gestures.refresh();
   renderDock();
-  renderIsland();
+  renderPill();
 }
 const lastOf = (t) => L.newestFirst(db.sessions).find((s) => s.type === t)?.date;
+let dockDrawn = null;
 function renderDock() {
-  menu(false);
+  const key = JSON.stringify([tab, !!db.active, today(), lastOf('upper'), lastOf('lower')]);
+  if (key === dockDrawn) return;
+  dockDrawn = key;
   $('#tabs').innerHTML = [['home', 'bell', 'Workout'], ['history', 'clock', 'History'], ['exercises', 'list', 'Exercises']]
     .map(([id, ic, label]) => `<button data-act="tab" data-id="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`).join('');
   $('#plus').setAttribute('aria-label', db.active ? 'Add exercise to this workout' : 'Start a workout');
@@ -80,9 +90,9 @@ function menu(open) {
   $('#plus').setAttribute('aria-expanded', open);
   view.inert = open || !!sheet;
 }
-const go = (fn) => { fn(); render(); scrollTo(0, 0); };
+const go = (fn) => { menu(false); fn(); render(); scrollTo(0, 0); view.scrollTop = 0; };
 
-const sessionRow = (s) => `<button class="row" data-act="session" data-id="${esc(s.id)}"><span class="grow"><span class="title">${fmtDate(s.date)}</span><br><span class="sub">${cap(s.type)} · ${plural(s.entries.length, 'exercise')}</span></span><span class="chev">${icon('chev', 18)}</span></button>`;
+const sessionRow = (s) => `<button class="row" data-act="session" data-id="${esc(s.id)}"><span class="grow"><span class="title">${fmtDate(s.date)}</span><br><span class="sub">${[cap(s.type), plural(s.entries.length, 'exercise'), L.duration(s.startedAt, s.finishedAt)].filter(Boolean).join(' · ')}</span></span><span class="chev">${icon('chev', 18)}</span></button>`;
 
 const pct = (v) => { const r = Math.round(v); return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)}%`; };
 const monthName = (m, o = { month: 'short' }) => fmtDate(m + '-01', o);
@@ -158,24 +168,63 @@ function setGrid(ex, sets, last, ei) {
     const blankUp = sg.increase && sg.kg == null;
     const isUp = sg.increase && (s.kg == null || s.kg > l.kg);
     return `<span class="n">${i + 1}</span>
-    <span class="last num ${sg.increase ? 'up' : ''}">${l ? `${l.kg} × ${l.reps}${sg.increase ? '<small>↑ Go heavier</small>' : ''}` : '–'}</span>
+    <span class="last num ${sg.increase ? 'up' : ''}">${l ? `${setText(l)}${sg.increase ? '<small>↑ Go heavier</small>' : ''}` : '–'}</span>
     <input class="box ${isUp ? 'up' : ''}" inputmode="decimal" autocomplete="off" maxlength="6" data-f="kg" data-e="${ei}" data-s="${i}" ${sg.increase ? `data-from="${l.kg}"` : ''} value="${s.kg ?? ''}" placeholder="${blankUp ? `> ${l.kg}` : ''}" aria-label="Set ${i + 1} weight in kg">
     <input class="box" inputmode="numeric" autocomplete="off" maxlength="3" data-f="reps" data-e="${ei}" data-s="${i}" value="${s.reps ?? ''}" placeholder="${ex.min}–${ex.max}" aria-label="Set ${i + 1} reps">`;
   }).join('')}</div>`;
 }
 
-const entrySub = (e, ex) => (setsDone(e) ? e.sets.filter(L.isLogged).map(setText).join(' · ') : range(ex));
+const entrySub = (e, ex) => (setsDone(e) ? e.sets.filter(L.isLogged).map((x) => `<span>${setText(x)}</span>`).join('') : range(ex));
+const HINT = 'workout.hint';
 function workoutView() {
-  const a = db.active;
-  return `<div class="bar"><button class="round glass" data-act="leave" aria-label="Back to home">${icon('back')}</button><button class="done glass" data-act="finish">Finish</button></div>
-  <h1 style="margin:4px 4px 18px">${cap(a.type)}</h1>
+  const a = db.active, n = a.entries.length;
+  return `<h1>${cap(a.type)}</h1>
   ${a.entries.map((e, i) => {
-    const ex = exById(e.exerciseId), open = openEx === i;
-    return `<section class="card ex" data-ex="${i}"><div class="ex-head"><button class="open" data-act="toggle" data-id="${i}" aria-expanded="${open}"><span class="ringslot">${ring(setsDone(e), L.SETS)}</span><span><span class="title">${esc(ex.name)}</span><span class="sub num subslot">${open ? range(ex) : entrySub(e, ex)}</span></span></button><button class="x" data-act="remove" data-id="${i}" aria-label="Remove ${esc(ex.name)}">${icon('x', 20)}</button></div>
-    ${open ? setGrid(ex, e.sets, L.lastSets(db.sessions, e.exerciseId), i) : ''}</section>`;
+    const ex = exById(e.exerciseId), open = openEx === i, name = esc(ex.name);
+    const btn = (act, label) => `<button class="vh" data-act="${act}" data-id="${i}">${label} ${name}</button>`;
+    return `<section class="card ex" data-ex="${i}"><button class="trash" data-act="remove" data-id="${i}" tabindex="-1" aria-hidden="true">${icon('trash', 26)}</button>
+    <div class="face"><div class="ex-head"><button class="open" data-act="toggle" data-id="${i}" aria-expanded="${open}"><span class="ringslot">${ring(setsDone(e), L.SETS)}</span><span><span class="title">${name}</span><span class="sub num setline">${open ? range(ex) : entrySub(e, ex)}</span></span></button>${i ? btn('up', 'Move up') : ''}${i < n - 1 ? btn('down', 'Move down') : ''}${btn('remove', 'Delete')}</div>
+    ${open ? setGrid(ex, e.sets, L.lastSets(db.sessions, e.exerciseId), i) : ''}</div></section>`;
   }).join('')}
-  <button class="add" data-act="add">${icon('plus', 20)}Add exercise</button>`;
+  <button class="add" data-act="add">${icon('plus', 20)}Add exercise</button>
+  ${n > 1 && !localStorage.getItem(HINT) ? '<p class="note" style="text-align:center">Slide an exercise left to delete it. Hold it to move it.</p>' : ''}`;
 }
+
+/* ---------- card movement ---------- */
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const cards = () => [...view.querySelectorAll('.ex')];
+const ease = { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' };
+/** Redraws the workout; cards glide from where they were. */
+function glide(change) {
+  const list = cards(), was = new Map(db.active.entries.map((e, i) => [e, list[i]?.getBoundingClientRect()]));
+  change(); persist(); render();
+  if (still.matches) return;
+  cards().forEach((c, i) => {
+    const w = was.get(db.active.entries[i]), r = c.getBoundingClientRect();
+    if (!w) c.animate([{ opacity: 0 }, { opacity: 1 }], ease);
+    else if (Math.abs(w.top - r.top) > 1) c.animate([{ transform: `translateY(${w.top - r.top}px)` }, { transform: 'none' }], ease);
+  });
+}
+/** Opens or closes a card with its height growing or shrinking. */
+function toggleCard(i) {
+  const was = cards().map((c) => c.offsetHeight);
+  openEx = openEx === i ? null : i; pillOpen = false; render();
+  if (still.matches) return;
+  cards().forEach((c, j) => { const h = c.offsetHeight; if (h !== was[j]) c.animate([{ height: `${was[j]}px` }, { height: `${h}px` }], ease); });
+}
+function moveEntry(from, to) {
+  const list = db.active.entries, open = list[openEx];
+  list.splice(to, 0, ...list.splice(from, 1));
+  openEx = open ? list.indexOf(open) : null;
+}
+const gestures = cardGestures(view, {
+  onUsed: () => { try { localStorage.setItem(HINT, '1'); } catch { /* only a hint */ } },
+  onReorder: (from, to) => {
+    const top = cards()[from].getBoundingClientRect().top;
+    moveEntry(from, to); persist(); render();
+    view.scrollTop += cards()[to].getBoundingClientRect().top - top; // the dropped card stays where it landed
+  },
+});
 
 function nextSet() {
   const a = db.active;
@@ -187,14 +236,20 @@ function nextSet() {
   return null;
 }
 const restText = () => (db.active?.restFrom ? L.elapsed(Date.now() - db.active.restFrom) : '');
-function renderIsland() {
-  const slot = $('#island-slot');
+const timeText = () => (db.active ? L.duration(db.active.startedAt, L.endTime(db.active, Date.now())) : '');
+function renderPill() {
+  const slot = $('#pill-slot');
   if (!logging || !db.active) { slot.innerHTML = ''; return; }
-  const a = db.active, n = a.entries.length, next = islandOpen ? nextSet() : null;
-  slot.innerHTML = `<div id="island" class="${islandOpen ? 'open' : ''}"><button class="top num" data-act="island" aria-expanded="${islandOpen}" aria-label="Workout progress and rest time"><span class="prog">${ring(doneCount(), n, 26, '#30d158', 'rgba(255,255,255,.25)')}${doneCount()}/${n}</span><span class="rest" id="rest">${restText()}</span></button>
-  <div class="more"><div class="lab">${next ? `Next · ${esc(next.ex.name)}` : 'All sets logged'}</div><div class="big num">${next ? `Set ${next.s + 1}${next.set.kg != null ? ` · ${next.set.kg} kg` : ''} · ${range(next.ex)}` : 'Nice work'}</div>${a.restFrom ? '<button class="stop" data-act="rest-stop">Stop rest timer</button>' : ''}</div></div>`;
+  const a = db.active, n = a.entries.length, next = pillOpen ? nextSet() : null;
+  slot.innerHTML = `<div id="pill" class="${pillOpen ? 'open' : ''}"><button class="top num" data-act="pill" aria-expanded="${pillOpen}" aria-label="Workout progress, total time and rest time"><span class="prog">${ring(doneCount(), n, 26, 'var(--done)')}${doneCount()}/${n}</span><span class="total">${timeText()}</span><span class="rest">${restText()}</span></button>
+  ${pillOpen ? `<div class="more"><div class="lab">${next ? `Next · ${esc(next.ex.name)}` : 'All sets logged'}</div><div class="big num">${next ? `Set ${next.s + 1}${next.set.kg != null ? ` · ${next.set.kg} kg` : ''} · ${range(next.ex)}` : 'Nice work'}</div>
+  <div class="times num"><div><span class="lab">Workout time</span><b class="total">${timeText()}</b></div>${a.restFrom ? `<div><span class="lab">Resting</span><b class="rest">${restText()}</b></div>` : ''}</div>${a.restFrom ? '<button class="stop" data-act="rest-stop">Stop rest timer</button>' : ''}</div>` : ''}</div>`;
 }
-setInterval(() => { const r = $('#rest'); if (r) r.textContent = restText(); }, 500);
+setInterval(() => {
+  if (!logging) return;
+  const put = (sel, text) => { for (const el of $('#pill-slot').querySelectorAll(sel)) if (el.textContent !== text) el.textContent = text; };
+  put('.rest', restText()); put('.total', timeText());
+}, 500);
 
 function onSetInput(el) {
   const { f, e, s } = el.dataset;
@@ -207,10 +262,11 @@ function onSetInput(el) {
   if (editing) return;
   const kgBox = $(`.box[data-f=kg][data-e="${e}"][data-s="${s}"]`, view);
   kgBox.classList.toggle('missing', set.reps > 0 && set.kg == null);
+  if (L.isLogged(set)) db.active.lastSetAt = Date.now();
   if (!was && L.isLogged(set)) db.active.restFrom = Date.now();
   persist();
   $(`[data-ex="${e}"] .ringslot`, view).innerHTML = ring(setsDone(entry), L.SETS);
-  renderIsland();
+  renderPill();
 }
 
 function finishWorkout() {
@@ -219,7 +275,7 @@ function finishWorkout() {
     .filter((e) => e.sets.some(L.isLogged));
   if (!entries.length) return;
   for (const e of entries) for (const s of e.sets) if (L.isLogged(s)) L.learnWeight(exById(e.exerciseId), s.kg);
-  db.sessions.push({ id: a.id, type: a.type, date: a.date, startedAt: a.startedAt, finishedAt: Date.now(), entries });
+  db.sessions.push({ id: a.id, type: a.type, date: a.date, startedAt: a.startedAt, finishedAt: L.endTime(a, Date.now()), entries });
   db.active = null;
   persist();
   closeSheet();
@@ -232,16 +288,25 @@ function finishWorkout() {
 function openSheet(s) { if (!sheet) sheetReturn = document.activeElement; sheet = s; renderSheet(true); }
 function closeSheet() {
   sheet = null; sheetRoot.innerHTML = ''; document.body.classList.remove('locked');
-  for (const el of [view, $('#dock'), $('#island-slot')]) el.inert = false;
+  for (const el of [view, $('#dock'), $('#bar')]) el.inert = false;
   if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
 }
+let shownSheet = null;
 function renderSheet(first) {
   const { title, body, foot = '', tall } = SHEETS[sheet.name](sheet);
-  const scroll = $('.sheet-body', sheetRoot)?.scrollTop || 0;
-  sheetRoot.innerHTML = `<div class="scrim" data-act="close"></div><section class="sheet ${tall ? 'tall' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-head"><button class="round" data-act="close" aria-label="Close">${icon('x', 22)}</button><span>${esc(title)}</span><span></span></div><div class="sheet-body">${body}</div>${foot ? `<div class="sheet-foot">${foot}</div>` : ''}</section>`;
-  if (!first) { $('.scrim', sheetRoot).style.animation = 'none'; $('.sheet', sheetRoot).style.animation = 'none'; $('.sheet-body', sheetRoot).scrollTop = scroll; }
+  const box = $('.sheet', sheetRoot);
+  if (!first && box) { // keep the same sheet, so it neither jumps nor loses its scroll position
+    box.classList.toggle('tall', !!tall); box.setAttribute('aria-label', title);
+    $('.sheet-head span', box).textContent = title;
+    const content = $('.sheet-body', box);
+    content.innerHTML = body;
+    if (sheet.name !== shownSheet) content.scrollTop = 0;
+    $('.sheet-foot', box)?.remove();
+    if (foot) box.insertAdjacentHTML('beforeend', `<div class="sheet-foot">${foot}</div>`);
+  } else sheetRoot.innerHTML = `<div class="scrim" data-act="close"></div><section class="sheet ${tall ? 'tall' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sheet-head"><button class="round" data-act="close" aria-label="Close">${icon('x', 22)}</button><span>${esc(title)}</span><span></span></div><div class="sheet-body">${body}</div>${foot ? `<div class="sheet-foot">${foot}</div>` : ''}</section>`;
+  shownSheet = sheet.name;
   document.body.classList.add('locked');
-  for (const el of [view, $('#dock'), $('#island-slot')]) el.inert = true;
+  for (const el of [view, $('#dock'), $('#bar')]) el.inert = true;
   if (first) $('.sheet-head button', sheetRoot).focus({ preventScroll: true, focusVisible: false });
 }
 
@@ -265,7 +330,7 @@ const SHEETS = {
     const up = a.entries.flatMap((e) => { const ex = exById(e.exerciseId); const k = e.sets.map((s, i) => (L.isLogged(s) && s.reps >= ex.max ? i + 1 : 0)).filter(Boolean); return k.length ? [[ex, k]] : []; });
     return {
       title: 'Finish workout',
-      body: `<div class="card stats num"><div><b>${a.entries.filter(setsDone).length}</b><span>exercises</span></div><div><b>${sets}</b><span>of ${a.entries.length * L.SETS} sets</span></div><div><b>${L.elapsed(Date.now() - a.startedAt).split(':')[0]}</b><span>minutes</span></div></div>
+      body: `<div class="card stats num"><div><b>${a.entries.filter(setsDone).length}</b><span>exercises</span></div><div><b>${sets}</b><span>of ${a.entries.length * L.SETS} sets</span></div><div><b>${timeText()}</b><span>workout time</span></div></div>
       ${half ? `<p class="err" style="margin-top:12px">${plural(half, 'set')} ${half === 1 ? 'has' : 'have'} reps but no weight and won't be saved.</p>` : ''}
       ${up.length ? `<h2>Heavier next time</h2><div class="card">${up.map(([ex, k]) => `<div class="row"><span class="grow">${esc(ex.name)}</span><span class="sub">Set ${k.join(', ')}</span></div>`).join('')}</div>` : ''}`,
       foot: `<button class="primary" data-act="finish-yes" ${sets ? '' : 'disabled'}>${sets ? 'Save workout' : 'No sets logged yet'}</button><button class="plain redc" data-act="discard">${sheet.sure ? 'Tap again to discard' : 'Discard workout'}</button>`,
@@ -275,7 +340,7 @@ const SHEETS = {
     const src = s.draft || db.sessions.find((x) => x.id === s.id);
     return {
       title: s.draft ? 'Edit workout' : fmtDate(src.date, { weekday: 'long', day: 'numeric', month: 'long' }), tall: true,
-      body: `${s.draft ? `<div class="card" style="margin-bottom:12px"><label class="row">Date<input class="inp" type="date" data-date max="${today()}" value="${src.date}"></label></div>` : `<p class="sub" style="text-align:center;margin:0 0 14px">${cap(src.type)}</p>`}
+      body: `${s.draft ? `<div class="card" style="margin-bottom:12px"><label class="row">Date<input class="inp" type="date" data-date max="${today()}" value="${src.date}"></label></div>` : `<p class="sub" style="text-align:center;margin:0 0 14px">${[cap(src.type), L.duration(src.startedAt, src.finishedAt)].filter(Boolean).join(' · ')}</p>`}
       ${src.entries.map((e, i) => { const ex = exById(e.exerciseId); return s.draft
         ? `<div class="card ex"><div class="row"><b>${esc(ex.name)}</b></div><div class="sets" style="grid-template-columns:18px 1fr 1fr"><span></span><span class="h">kg</span><span class="h">Reps</span>${e.sets.map((x, j) => `<span class="n">${j + 1}</span>${['kg', 'reps'].map((f) => `<input class="box" inputmode="${f === 'kg' ? 'decimal' : 'numeric'}" maxlength="6" data-f="${f}" data-e="${i}" data-s="${j}" value="${x[f] ?? ''}" aria-label="${esc(ex.name)} set ${j + 1} ${f}">`).join('')}`).join('')}</div></div>`
         : `<div class="card"><div class="row"><span class="grow"><span class="title"><b>${esc(ex.name)}</b></span><span class="setline num">${e.sets.map((x) => `<span>${setText(x)}</span>`).join('')}</span></span></div></div>`; }).join('')}`,
@@ -403,25 +468,26 @@ const ACT = {
     const { picked, adding, type } = sheet;
     if (adding) { openEx = db.active.entries.length; db.active.entries.push(...picked.map(newEntry)); } else {
       db.active = { id: uid(), type, date: today(), startedAt: Date.now(), restFrom: null, entries: picked.map(newEntry) };
-      openEx = 0; islandOpen = false;
+      openEx = 0; pillOpen = false;
     }
     logging = true; persist(); closeSheet(); render();
-    if (!adding) scrollTo(0, 0); else $(`[data-ex="${openEx}"]`, view)?.scrollIntoView({ block: 'center' });
+    if (!adding) { scrollTo(0, 0); view.scrollTop = 0; } else $(`[data-ex="${openEx}"]`, view)?.scrollIntoView({ block: 'center' });
   },
   resume: () => go(() => { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }),
   leave: () => go(() => { logging = false; tab = 'home'; }),
-  toggle: (id) => { openEx = openEx === +id ? null : +id; islandOpen = false; render(); },
+  toggle: (id) => toggleCard(+id),
+  up: (id) => glide(() => moveEntry(+id, +id - 1)),
+  down: (id) => glide(() => moveEntry(+id, +id + 1)),
   remove: (id) => {
-    const i = +id, [gone] = db.active.entries.splice(i, 1), w = db.active;
-    if (openEx === i) openEx = null; else if (openEx > i) openEx -= 1;
-    persist(); render();
-    toast(`${exById(gone.exerciseId).name} removed`, 'Undo', () => {
+    const i = +id, w = db.active, gone = w.entries[i];
+    glide(() => { w.entries.splice(i, 1); if (openEx === i) openEx = null; else if (openEx > i) openEx -= 1; });
+    toast(`${exById(gone.exerciseId).name} deleted`, 'Undo', () => {
       if (db.active !== w || w.entries.some((e) => e.exerciseId === gone.exerciseId)) return;
-      w.entries.splice(i, 0, gone); if (openEx != null && openEx >= i) openEx += 1; persist(); render();
+      glide(() => { w.entries.splice(i, 0, gone); if (openEx != null && openEx >= i) openEx += 1; });
     });
   },
-  island: () => { islandOpen = !islandOpen; renderIsland(); },
-  'rest-stop': () => { db.active.restFrom = null; islandOpen = false; persist(); renderIsland(); },
+  pill: () => { pillOpen = !pillOpen; renderPill(); },
+  'rest-stop': () => { db.active.restFrom = null; pillOpen = false; persist(); renderPill(); },
   finish: () => openSheet({ name: 'finish' }),
   'finish-yes': finishWorkout,
   discard: () => { if (sure()) { db.active = null; persist(); closeSheet(); go(() => { logging = false; }); } },
@@ -504,7 +570,7 @@ function importFile() {
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-act]');
   if (b) ACT[b.dataset.act](b.dataset.id);
-  else if (islandOpen && !ev.target.closest('#island')) { islandOpen = false; renderIsland(); }
+  else if (pillOpen && !ev.target.closest('#pill')) { pillOpen = false; renderPill(); }
 });
 document.addEventListener('input', (ev) => {
   const el = ev.target, d = el.dataset;
@@ -519,9 +585,19 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') { if (sheet) ACT.close(); else menu(false); }
   if (ev.key === 'Enter' && 'weight' in ev.target.dataset) ACT['w-add']();
 });
-// iOS scrolls fixed elements away while the keyboard is open; keep the pill visible.
+// The workout screen fills exactly the area above the keyboard and only the exercise list scrolls,
+// so the header has nothing to chase while scrolling.
 const vv = window.visualViewport;
-if (vv) for (const e of ['resize', 'scroll']) vv.addEventListener(e, () => document.documentElement.style.setProperty('--vv', `${vv.scale === 1 ? vv.offsetTop : 0}px`));
+if (vv) {
+  const fit = () => {
+    if (vv.scale !== 1) return;
+    const root = document.documentElement.style, changed = root.getPropertyValue('--vvh') !== `${vv.height}px`;
+    root.setProperty('--vvh', `${vv.height}px`); root.setProperty('--vvt', `${Math.max(0, vv.offsetTop)}px`);
+    if (changed && logging && document.activeElement?.matches('.box')) document.activeElement.scrollIntoView({ block: 'nearest' });
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+}
+view.addEventListener('scroll', () => $('#bar').classList.toggle('edge', view.scrollTop > 4), { passive: true });
 
 /* ---------- start ---------- */
 if (db.active) { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }
