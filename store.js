@@ -1,14 +1,15 @@
-import { DEFAULT_EXERCISES } from './exercises.js';
+import { DEFAULT_EXERCISES, withCardio } from './exercises.js';
 import { checkBackup } from './logic.js';
 
 const KEY = 'workout.v1';
-const fresh = () => ({ app: 'workout', version: 1, exercises: structuredClone(DEFAULT_EXERCISES), sessions: [], active: null });
+const fresh = () => ({ app: 'workout', version: 1, exercises: withCardio(structuredClone(DEFAULT_EXERCISES)), sessions: [], active: null });
 
 function load() {
   const raw = localStorage.getItem(KEY);
   if (!raw) return fresh();
   try {
-    return { active: null, ...checkBackup(JSON.parse(raw)) };
+    const d = checkBackup(JSON.parse(raw));
+    return { active: null, ...d, exercises: withCardio(d.exercises) };
   } catch (e) {
     // Never silently overwrite data we could not read.
     localStorage.setItem(`${KEY}.unreadable.${Date.now()}`, raw);
@@ -34,7 +35,7 @@ export function exportData() {
 
 export function replaceData(data) {
   checkBackup(data);
-  db.exercises = data.exercises;
+  db.exercises = withCardio(data.exercises);
   db.sessions = data.sessions;
   db.active = null;
   return save();

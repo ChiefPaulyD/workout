@@ -1,5 +1,6 @@
 import { db, save, exportData, replaceData } from './store.js';
 import * as L from './logic.js';
+import { withCardio } from './exercises.js';
 import * as gh from './github.js';
 import { cardGestures } from './gestures.js';
 
@@ -29,7 +30,7 @@ const ring = (done, total, size = 26, color = 'var(--tint)', track = 'var(--line
   return `<svg class="dot" width="${size}" height="${size}" viewBox="0 0 26 26" aria-hidden="true"><g fill="none" stroke-width="3" transform="rotate(-90 13 13)"><circle cx="13" cy="13" r="10" stroke="${track}"/><circle cx="13" cy="13" r="10" stroke="${color}" stroke-linecap="round" stroke-dasharray="${total ? (done / total) * c : 0} ${c}" ${done ? '' : 'opacity="0"'}/></g>${full ? `<path d="M8.8 13.3l2.8 2.8 5.4-6" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ''}</svg>`;
 };
 
-const cap = (t) => (t === 'upper' ? 'Upper body' : 'Lower body');
+const cap = (t) => ({ upper: 'Upper body', lower: 'Lower body', cardio: 'Cardio' })[t];
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const asDate = (s) => new Date(s + 'T12:00:00');
 const fmtDate = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => asDate(s).toLocaleDateString('en-GB', o);
@@ -41,8 +42,12 @@ const ago = (s) => {
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const exById = (id) => db.exercises.find((x) => x.id === id);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const range = (ex) => `${ex.min}–${ex.max} reps`;
-const setText = (s) => (L.isLogged(s) ? `${s.kg} kg × ${s.reps}` : '–');
+// Cardio fields: label above the box, and how a value reads in a sentence.
+const FIELD = { time: ['Minutes', (v) => `${v} min`], incline: ['Incline %', (v) => `${v}%`], speed: ['Speed km/h', (v) => `${v} km/h`], resistance: ['Resistance', (v) => `level ${v}`] };
+const cardioText = (s) => Object.keys(FIELD).filter((f) => s?.[f] != null).map((f) => FIELD[f][1](s[f])).join(' · ');
+const fieldNames = (ex) => { const t = L.fieldsOf(ex).join(', ').replace(/, (?=[^,]*$)/, ' and '); return t[0].toUpperCase() + t.slice(1); };
+const range = (ex) => (L.isCardio(ex) ? fieldNames(ex) : `${ex.min}–${ex.max} reps`);
+const setText = (s) => (L.isLogged(s) ? `${s.kg} kg × ${s.reps}` : L.isDone(s) ? cardioText(s) : '–');
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 let tab = 'home', logging = false, exTab = 'upper', openEx = null, pillOpen = false, sheet = null, sheetReturn = null;
@@ -152,20 +157,26 @@ const stepText = (ex) => (ex.mode === 'step' ? `+${ex.step} kg` : 'Uneven steps'
 const segment = (act, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-act="${act}" data-id="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
 function exercisesView() {
   const all = db.exercises.filter((x) => x.type === exTab).sort((a, b) => a.name.localeCompare(b.name));
-  const row = (ex) => `<button class="row" data-act="exercise" data-id="${esc(ex.id)}"><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub">${range(ex)} · ${stepText(ex)}</span></span><span class="chev">${icon('chev', 18)}</span></button>`;
+  const row = (ex) => `<button class="row" data-act="exercise" data-id="${esc(ex.id)}"><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub">${range(ex)}${L.isCardio(ex) ? '' : ` · ${stepText(ex)}`}</span></span><span class="chev">${icon('chev', 18)}</span></button>`;
   const hidden = all.filter((x) => x.hidden);
   return `<div class="head"><h1>Exercises</h1><button class="round glass" data-act="new-ex" aria-label="New exercise">${icon('plus')}</button></div>
-  ${segment('ex-tab', exTab, [['upper', 'Upper'], ['lower', 'Lower']])}
+  ${segment('ex-tab', exTab, [['upper', 'Upper'], ['lower', 'Lower'], ['cardio', 'Cardio']])}
   <div class="card">${all.filter((x) => !x.hidden).map(row).join('') || '<div class="empty">No exercises yet.</div>'}</div>
   ${hidden.length ? `<h2>Hidden</h2><div class="card">${hidden.map(row).join('')}</div>` : ''}`;
 }
 
 /* ---------- active workout ---------- */
-const setsDone = (e) => e.sets.filter(L.isLogged).length;
-const doneCount = () => db.active.entries.filter((e) => setsDone(e) === L.SETS).length;
+const setsDone = (e) => e.sets.filter(L.isDone).length;
+const complete = (e) => setsDone(e) === e.sets.length; // three sets, or one cardio entry
+const doneCount = () => db.active.entries.filter(complete).length;
+const firstOpen = () => Math.max(0, db.active.entries.findIndex((e) => !complete(e)));
 
 function newEntry(exerciseId) {
   const ex = exById(exerciseId);
+  if (L.isCardio(ex)) { // like the weights: settings are filled in from last time, the result is left blank
+    const was = L.lastCardio(db.sessions, exerciseId);
+    return { exerciseId, sets: [Object.fromEntries(L.fieldsOf(ex).map((f) => [f, f === 'time' ? null : was?.[f] ?? null]))] };
+  }
   const last = L.lastSets(db.sessions, exerciseId);
   return { exerciseId, sets: last.map((l) => ({ kg: L.suggest(ex, l).kg, reps: null })) };
 }
@@ -182,7 +193,12 @@ function setGrid(ex, sets, last, ei) {
   }).join('')}</div>`;
 }
 
-const entrySub = (e, ex) => (setsDone(e) ? e.sets.filter(L.isLogged).map((x) => `<span>${setText(x)}</span>`).join('') : range(ex));
+function cardioGrid(ex, s, last, ei) {
+  const fields = L.fieldsOf(ex);
+  return `${last ? `<p class="lasttime num">Last time: ${cardioText(last)}</p>` : ''}<div class="sets cardio" style="--n:${fields.length}">${fields.map((f) => `<label><span class="h">${FIELD[f][0]}</span><input class="box" inputmode="decimal" autocomplete="off" maxlength="5" data-f="${f}" data-e="${ei}" data-s="0" value="${s[f] ?? ''}" placeholder="${f === 'time' ? last?.time ?? '' : ''}"></label>`).join('')}</div>`;
+}
+
+const entrySub = (e, ex) => (setsDone(e) ? e.sets.filter(L.isDone).map((x) => `<span>${setText(x)}</span>`).join('') : range(ex));
 const HINT = 'workout.hint';
 function workoutView() {
   const a = db.active, n = a.entries.length;
@@ -191,8 +207,8 @@ function workoutView() {
     const ex = exById(e.exerciseId), open = openEx === i, name = esc(ex.name);
     const btn = (act, label) => `<button class="vh" data-act="${act}" data-id="${i}">${label} ${name}</button>`;
     return `<section class="card ex" data-ex="${i}"><button class="trash" data-act="remove" data-id="${i}" tabindex="-1" aria-hidden="true">${icon('trash', 26)}</button>
-    <div class="face"><div class="ex-head"><button class="open" data-act="toggle" data-id="${i}" aria-expanded="${open}"><span class="ringslot">${ring(setsDone(e), L.SETS)}</span><span><span class="title">${name}</span><span class="sub num setline">${open ? range(ex) : entrySub(e, ex)}</span></span></button>${i ? btn('up', 'Move up') : ''}${i < n - 1 ? btn('down', 'Move down') : ''}${btn('remove', 'Delete')}</div>
-    ${open ? setGrid(ex, e.sets, L.lastSets(db.sessions, e.exerciseId), i) : ''}</div></section>`;
+    <div class="face"><div class="ex-head"><button class="open" data-act="toggle" data-id="${i}" aria-expanded="${open}"><span class="ringslot">${ring(setsDone(e), e.sets.length)}</span><span><span class="title">${name}</span><span class="sub num setline">${open ? range(ex) : entrySub(e, ex)}</span></span></button>${i ? btn('up', 'Move up') : ''}${i < n - 1 ? btn('down', 'Move down') : ''}${btn('remove', 'Delete')}</div>
+    ${!open ? '' : L.isCardio(ex) ? cardioGrid(ex, e.sets[0], L.lastCardio(db.sessions, ex.id), i) : setGrid(ex, e.sets, L.lastSets(db.sessions, ex.id), i)}</div></section>`;
   }).join('')}
   <button class="add" data-act="add">${icon('plus', 20)}Add exercise</button>
   ${n > 1 && !localStorage.getItem(HINT) ? '<p class="note" style="text-align:center">Slide an exercise left to delete it. Hold it to move it.</p>' : ''}`;
@@ -237,49 +253,51 @@ function nextSet() {
   const a = db.active;
   const order = [openEx, ...a.entries.keys()].filter((i) => i != null && a.entries[i]);
   for (const i of order) {
-    const s = a.entries[i].sets.findIndex((x) => !L.isLogged(x));
+    const s = a.entries[i].sets.findIndex((x) => !L.isDone(x));
     if (s >= 0) return { ex: exById(a.entries[i].exerciseId), s, set: a.entries[i].sets[s] };
   }
   return null;
 }
 const restText = () => (db.active?.restFrom ? L.elapsed(Date.now() - db.active.restFrom) : '');
 const timeText = () => (db.active ? L.duration(db.active.startedAt, L.endTime(db.active, Date.now())) : '');
+// Someone may be on the treadmill, so the clock on screen keeps running while a cardio exercise has no time yet.
+const clockText = () => (db.active?.entries.some((e) => L.isCardio(exById(e.exerciseId)) && !complete(e)) ? L.duration(db.active.startedAt, Date.now()) : timeText());
+const nextText = ({ ex, s, set }) => (L.isCardio(ex) ? cardioText(set) || range(ex) : `Set ${s + 1}${set.kg != null ? ` · ${set.kg} kg` : ''} · ${range(ex)}`);
 function renderPill() {
   const slot = $('#pill-slot');
   if (!logging || !db.active) { slot.innerHTML = ''; return; }
   const a = db.active, n = a.entries.length, next = pillOpen ? nextSet() : null;
-  slot.innerHTML = `<div id="pill" class="${pillOpen ? 'open' : ''}"><button class="top num" data-act="pill" aria-expanded="${pillOpen}" aria-label="Workout progress, total time and rest time"><span class="prog">${ring(doneCount(), n, 26, 'var(--done)')}${doneCount()}/${n}</span><span class="total">${timeText()}</span><span class="rest">${restText()}</span></button>
-  ${pillOpen ? `<div class="more"><div class="lab">${next ? `Next · ${esc(next.ex.name)}` : 'All sets logged'}</div><div class="big num">${next ? `Set ${next.s + 1}${next.set.kg != null ? ` · ${next.set.kg} kg` : ''} · ${range(next.ex)}` : 'Nice work'}</div>
-  <div class="times num"><div><span class="lab">Workout time</span><b class="total">${timeText()}</b></div>${a.restFrom ? `<div><span class="lab">Resting</span><b class="rest">${restText()}</b></div>` : ''}</div>${a.restFrom ? '<button class="stop" data-act="rest-stop">Stop rest timer</button>' : ''}</div>` : ''}</div>`;
+  slot.innerHTML = `<div id="pill" class="${pillOpen ? 'open' : ''}"><button class="top num" data-act="pill" aria-expanded="${pillOpen}" aria-label="Workout progress, total time and rest time"><span class="prog">${ring(doneCount(), n, 26, 'var(--done)')}${doneCount()}/${n}</span><span class="total">${clockText()}</span><span class="rest">${restText()}</span></button>
+  ${pillOpen ? `<div class="more"><div class="lab">${next ? `Next · ${esc(next.ex.name)}` : 'All sets logged'}</div><div class="big num">${next ? nextText(next) : 'Nice work'}</div>
+  <div class="times num"><div><span class="lab">Workout time</span><b class="total">${clockText()}</b></div>${a.restFrom ? `<div><span class="lab">Resting</span><b class="rest">${restText()}</b></div>` : ''}</div>${a.restFrom ? '<button class="stop" data-act="rest-stop">Stop rest timer</button>' : ''}</div>` : ''}</div>`;
 }
 setInterval(() => {
   if (!logging) return;
   const put = (sel, text) => { for (const el of $('#pill-slot').querySelectorAll(sel)) if (el.textContent !== text) el.textContent = text; };
-  put('.rest', restText()); put('.total', timeText());
+  put('.rest', restText()); put('.total', clockText());
 }, 500);
 
 function onSetInput(el) {
   const { f, e, s } = el.dataset;
   const editing = sheet?.name === 'session';
   const entry = (editing ? sheet.draft : db.active).entries[e], set = entry.sets[s];
-  const was = L.isLogged(set);
+  const was = L.isDone(set), cardio = f in FIELD;
   const v = L.parseNum(el.value);
   set[f] = f === 'reps' && v != null ? Math.floor(v) : v;
   if (f === 'kg') el.classList.toggle('up', el.dataset.from != null && (v == null || v > Number(el.dataset.from)));
   if (editing) return;
-  const kgBox = $(`.box[data-f=kg][data-e="${e}"][data-s="${s}"]`, view);
-  kgBox.classList.toggle('missing', set.reps > 0 && set.kg == null);
-  if (L.isLogged(set)) db.active.lastSetAt = Date.now();
-  if (!was && L.isLogged(set)) db.active.restFrom = Date.now();
+  if (!cardio) $(`.box[data-f=kg][data-e="${e}"][data-s="${s}"]`, view).classList.toggle('missing', set.reps > 0 && set.kg == null);
+  if (L.isDone(set)) { db.active.lastSetAt = Date.now(); db.active.cardioMs = cardio ? set.time * 60e3 : 0; }
+  if (!was && L.isDone(set)) db.active.restFrom = cardio ? null : Date.now(); // cardio isn't followed by another set
   persist();
-  $(`[data-ex="${e}"] .ringslot`, view).innerHTML = ring(setsDone(entry), L.SETS);
+  $(`[data-ex="${e}"] .ringslot`, view).innerHTML = ring(setsDone(entry), entry.sets.length);
   renderPill();
 }
 
 function finishWorkout() {
   const a = db.active;
-  const entries = a.entries.map((e) => ({ exerciseId: e.exerciseId, sets: e.sets.map((s) => (L.isLogged(s) ? { kg: s.kg, reps: s.reps } : { kg: null, reps: null })) }))
-    .filter((e) => e.sets.some(L.isLogged));
+  const entries = a.entries.map((e) => ({ exerciseId: e.exerciseId, sets: e.sets.map((s) => (L.isLogged(s) ? { kg: s.kg, reps: s.reps } : L.isDone(s) ? { ...s } : { kg: null, reps: null })) }))
+    .filter(setsDone);
   if (!entries.length) return;
   for (const e of entries) for (const s of e.sets) if (L.isLogged(s)) L.learnWeight(exById(e.exerciseId), s.kg);
   db.sessions.push({ id: a.id, type: a.type, date: a.date, startedAt: a.startedAt, finishedAt: L.endTime(a, Date.now()), entries });
@@ -334,27 +352,32 @@ function renderSheet(first) {
 const SHEETS = {
   pick(s) {
     const used = new Set(s.adding ? db.active.entries.map((e) => e.exerciseId) : []);
-    const items = L.smartList(db.exercises, db.sessions, s.type, today()).filter((x) => !used.has(x.ex.id));
+    const list = (type) => L.smartList(db.exercises, db.sessions, type, today()).filter((x) => !used.has(x.ex.id));
+    const items = list(s.type), cardio = list('cardio');
+    const row = ({ ex, last }) => { const i = s.picked.indexOf(ex.id), find = `${ex.name}${L.isCardio(ex) ? ' cardio' : ''}`.toLowerCase(); return `<button class="row" data-act="pick" data-id="${esc(ex.id)}" data-name="${esc(find)}" aria-pressed="${i >= 0}" ${match(find, s.q) ? '' : 'style="display:none"'}><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub">${range(ex)} · ${ago(last)}</span></span><span class="pick">${i >= 0 ? i + 1 : ''}</span></button>`; };
+    const group = (a, title = '') => (a.length ? `<div data-group ${a.some((x) => match(`${x.ex.name}${title && ' cardio'}`, s.q)) ? '' : 'style="display:none"'}>${title && `<h2>${title}</h2>`}<div class="card">${a.map(row).join('')}</div></div>` : '');
     const n = s.picked.length;
     return {
       title: s.adding ? 'Add exercise' : `${cap(s.type)}`, tall: true,
       body: `<input class="search" type="search" placeholder="Search" aria-label="Search exercises" data-filter value="${esc(s.q || '')}">
-      <div class="card">${items.map(({ ex, last }) => { const i = s.picked.indexOf(ex.id); return `<button class="row" data-act="pick" data-id="${esc(ex.id)}" data-name="${esc(ex.name.toLowerCase())}" aria-pressed="${i >= 0}" ${match(ex.name, s.q) ? '' : 'hidden style="display:none"'}><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub">${range(ex)} · ${ago(last)}</span></span><span class="pick">${i >= 0 ? i + 1 : ''}</span></button>`; }).join('')}
-      <button class="row tintc" data-act="new-ex">${icon('plus', 20)}New exercise</button></div>`,
+      ${group(items)}${group(cardio, 'Cardio')}
+      <button class="add" data-act="new-ex">${icon('plus', 20)}New exercise</button>`,
       foot: `<button class="primary" data-act="pick-done" ${n ? '' : 'disabled'}>${n ? (s.adding ? `Add ${plural(n, 'exercise')}` : `Start with ${plural(n, 'exercise')}`) : 'Choose exercises'}</button>`,
     };
   },
   finish() {
     const a = db.active;
-    const sets = a.entries.reduce((n, e) => n + setsDone(e), 0);
+    const lifts = a.entries.filter((e) => !L.isCardio(exById(e.exerciseId))), cardio = a.entries.filter((e) => !lifts.includes(e) && setsDone(e));
+    const sets = lifts.reduce((n, e) => n + setsDone(e), 0), total = lifts.length * L.SETS, any = sets || cardio.length;
     const half = a.entries.reduce((n, e) => n + e.sets.filter((s) => s.reps > 0 && s.kg == null).length, 0);
     const up = a.entries.flatMap((e) => { const ex = exById(e.exerciseId); const k = e.sets.map((s, i) => (L.isLogged(s) && s.reps >= ex.max ? i + 1 : 0)).filter(Boolean); return k.length ? [[ex, k]] : []; });
     return {
       title: 'Finish workout',
-      body: `<div class="card stats num"><div><b>${a.entries.filter(setsDone).length}</b><span>exercises</span></div><div><b>${sets}</b><span>of ${a.entries.length * L.SETS} sets</span></div><div><b>${timeText()}</b><span>workout time</span></div></div>
+      body: `<div class="card stats num"><div><b>${a.entries.filter(setsDone).length}</b><span>exercises</span></div><div>${total ? `<b>${sets}</b><span>of ${total} sets</span>` : `<b>${L.round(cardio.reduce((m, e) => m + e.sets[0].time, 0))}</b><span>minutes of cardio</span>`}</div><div><b>${timeText()}</b><span>workout time</span></div></div>
       ${half ? `<p class="err" style="margin-top:12px">${plural(half, 'set')} ${half === 1 ? 'has' : 'have'} reps but no weight and won't be saved.</p>` : ''}
+      ${cardio.length ? `<h2>Cardio</h2><div class="card">${cardio.map((e) => `<div class="row"><span class="grow">${esc(exById(e.exerciseId).name)}<br><span class="sub num">${cardioText(e.sets[0])}</span></span></div>`).join('')}</div>` : ''}
       ${up.length ? `<h2>Heavier next time</h2><div class="card">${up.map(([ex, k]) => `<div class="row"><span class="grow">${esc(ex.name)}</span><span class="sub">Set ${k.join(', ')}</span></div>`).join('')}</div>` : ''}`,
-      foot: `<button class="primary" data-act="finish-yes" ${sets ? '' : 'disabled'}>${sets ? 'Save workout' : 'No sets logged yet'}</button><button class="plain redc" data-act="discard">${sheet.sure ? 'Tap again to discard' : 'Discard workout'}</button>`,
+      foot: `<button class="primary" data-act="finish-yes" ${any ? '' : 'disabled'}>${any ? 'Save workout' : 'Nothing logged yet'}</button><button class="plain redc" data-act="discard">${sheet.sure ? 'Tap again to discard' : 'Discard workout'}</button>`,
     };
   },
   session(s) {
@@ -363,34 +386,39 @@ const SHEETS = {
       title: s.draft ? 'Edit workout' : fmtDate(src.date, { weekday: 'long', day: 'numeric', month: 'long' }), tall: true,
       body: `${s.draft ? `<div class="card" style="margin-bottom:12px"><label class="row">Date<input class="inp" type="date" data-date max="${today()}" value="${src.date}"></label></div>` : `<p class="sub" style="text-align:center;margin:0 0 14px">${[cap(src.type), L.duration(src.startedAt, src.finishedAt)].filter(Boolean).join(' · ')}</p>`}
       ${src.entries.map((e, i) => { const ex = exById(e.exerciseId); return s.draft
-        ? `<div class="card ex"><div class="row"><b>${esc(ex.name)}</b></div><div class="sets" style="grid-template-columns:18px 1fr 1fr"><span></span><span class="h">kg</span><span class="h">Reps</span>${e.sets.map((x, j) => `<span class="n">${j + 1}</span>${['kg', 'reps'].map((f) => `<input class="box" inputmode="${f === 'kg' ? 'decimal' : 'numeric'}" maxlength="6" data-f="${f}" data-e="${i}" data-s="${j}" value="${x[f] ?? ''}" aria-label="${esc(ex.name)} set ${j + 1} ${f}">`).join('')}`).join('')}</div></div>`
+        ? `<div class="card ex"><div class="row"><b>${esc(ex.name)}</b></div>${L.isCardio(ex) ? cardioGrid(ex, e.sets[0], null, i) : `<div class="sets" style="grid-template-columns:18px 1fr 1fr"><span></span><span class="h">kg</span><span class="h">Reps</span>${e.sets.map((x, j) => `<span class="n">${j + 1}</span>${['kg', 'reps'].map((f) => `<input class="box" inputmode="${f === 'kg' ? 'decimal' : 'numeric'}" maxlength="6" data-f="${f}" data-e="${i}" data-s="${j}" value="${x[f] ?? ''}" aria-label="${esc(ex.name)} set ${j + 1} ${f}">`).join('')}`).join('')}</div>`}</div>`
         : `<div class="card"><div class="row"><span class="grow"><span class="title"><b>${esc(ex.name)}</b></span><span class="setline num">${e.sets.map((x) => `<span>${setText(x)}</span>`).join('')}</span></span></div></div>`; }).join('')}`,
       foot: s.draft ? '<button class="primary" data-act="session-save">Save changes</button>'
         : `<button class="plain" data-act="session-edit">Edit</button><button class="plain redc" data-act="session-delete">${s.sure ? 'Tap again to delete' : 'Delete workout'}</button>`,
     };
   },
   exercise(s) {
-    const h = L.exerciseHistory(db.sessions, s.id), ex = exById(s.id);
+    const ex = exById(s.id), cardio = L.isCardio(ex), h = (cardio ? L.cardioHistory : L.exerciseHistory)(db.sessions, s.id);
+    const level = cardio && L.fieldsOf(ex).at(-1), most = cardio && Math.max(...h.flatMap((x) => x.sets.map((y) => y[level] ?? 0)));
     return {
       title: ex.name, tall: true,
-      body: `${h.length ? `<div class="card stats num"><div><b>${Math.max(...h.map((x) => x.top))}</b><span>top kg</span></div><div><b>${Math.max(...h.map((x) => x.best)).toFixed(1)}</b><span>est. 1-rep max</span></div><div><b>${h.length}</b><span>${h.length === 1 ? 'workout' : 'workouts'}</span></div></div>
-        ${h.length > 1 ? chart(h) : ''}` : '<div class="card empty">Results appear here after your first workout with this exercise.</div>'}
-      <h2>Setup</h2><div class="card"><button class="row" data-act="ex-edit"><span class="grow">${range(ex)}<br><span class="sub">${ex.mode === 'step' ? `Goes up ${ex.step} kg at a time` : ex.weights.length ? `Uneven steps · ${ex.weights.length} known weights` : 'Uneven steps · no weights known yet'}</span></span><span class="tintc">Edit</span></button></div>
+      body: `${h.length ? `<div class="card stats num"><div><b>${Math.max(...h.map((x) => x.top))}</b><span>${cardio ? 'longest, min' : 'top kg'}</span></div><div><b>${cardio ? most || '–' : Math.max(...h.map((x) => x.best)).toFixed(1)}</b><span>${!cardio ? 'est. 1-rep max' : level === 'speed' ? 'top km/h' : 'top resistance'}</span></div><div><b>${h.length}</b><span>${h.length === 1 ? 'workout' : 'workouts'}</span></div></div>
+        ${h.length > 1 ? chart(h, ...(cardio ? ['Time', 'min'] : ['Heaviest set', 'kg'])) : ''}` : '<div class="card empty">Results appear here after your first workout with this exercise.</div>'}
+      <h2>Setup</h2><div class="card"><button class="row" data-act="ex-edit"><span class="grow">${range(ex)}<br><span class="sub">${cardio ? 'What you log for this exercise' : ex.mode === 'step' ? `Goes up ${ex.step} kg at a time` : ex.weights.length ? `Uneven steps · ${ex.weights.length} known weights` : 'Uneven steps · no weights known yet'}</span></span><span class="tintc">Edit</span></button></div>
       ${h.length ? `<h2>Every workout</h2><div class="card">${[...h].reverse().map((x) => `<div class="row"><span class="grow">${fmtDate(x.date, { day: 'numeric', month: 'short', year: 'numeric' })}<span class="setline num">${x.sets.map((y) => `<span>${setText(y)}</span>`).join('')}</span></span></div>`).join('')}</div>` : ''}`,
     };
   },
   edit(s) {
-    const d = s.draft;
+    const d = s.draft, cardio = L.isCardio(d);
+    // An exercise can't switch between lifting and cardio later: its history would no longer fit.
+    const types = [['upper', 'Upper'], ['lower', 'Lower'], ...(s.id ? [] : [['cardio', 'Cardio']])];
     return {
       title: s.id ? 'Edit exercise' : 'New exercise', tall: true,
       body: `<div class="card"><label class="row"><input class="inp left" data-d="name" maxlength="60" placeholder="Name" aria-label="Name" value="${esc(d.name)}"></label></div><div style="height:14px"></div>
-      ${segment('d-type', d.type, [['upper', 'Upper'], ['lower', 'Lower']])}
-      <div class="card"><div class="row"><span class="grow">Rep range</span><input class="inp short num" inputmode="numeric" data-d="min" aria-label="Lowest reps" value="${esc(d.min)}"><span class="sub">to</span><input class="inp short num" inputmode="numeric" data-d="max" aria-label="Highest reps" value="${esc(d.max)}"></div></div>
+      ${s.id && cardio ? '' : segment('d-type', d.type, types)}
+      ${cardio ? `<h2>What to log</h2>${segment('d-kind', d.kind, [['treadmill', 'Incline and speed'], ['bike', 'Resistance']])}
+      <p class="note">${d.kind === 'bike' ? 'You log time and resistance. For a bike, rower or cross trainer.' : 'You log time, incline and speed. For a treadmill.'}</p>`
+      : `<div class="card"><div class="row"><span class="grow">Rep range</span><input class="inp short num" inputmode="numeric" data-d="min" aria-label="Lowest reps" value="${esc(d.min)}"><span class="sub">to</span><input class="inp short num" inputmode="numeric" data-d="max" aria-label="Highest reps" value="${esc(d.max)}"></div></div>
       <h2>Weight increase</h2>
       ${segment('d-mode', d.mode, [['step', 'Fixed step'], ['list', 'Uneven steps']])}
       ${d.mode === 'step' ? `<div class="card"><label class="row"><span class="grow">Goes up by</span><input class="inp short num" inputmode="decimal" data-d="step" value="${esc(d.step ?? '')}"><span class="sub">kg</span></label></div>`
         : `<div class="card"><label class="row"><input class="inp left num" inputmode="decimal" data-weight placeholder="Add a weight in kg" aria-label="Add a weight in kg"><button type="button" class="tintc" data-act="w-add" style="min-height:44px;padding:0 4px">Add</button></label>${d.weights.length ? `<div class="chips num">${d.weights.map((w) => `<button type="button" data-act="w-del" data-id="${w}" aria-label="Remove ${w} kg">${w}${icon('x', 14)}</button>`).join('')}</div>` : ''}</div>
-        <p class="note">For machines where the steps vary. When it's time to go heavier, you get the next weight on this list. New weights you log are added automatically.</p>`}
+        <p class="note">For machines where the steps vary. When it's time to go heavier, you get the next weight on this list. New weights you log are added automatically.</p>`}`}
       ${s.err ? `<p class="err" role="alert" style="margin-top:12px">${esc(s.err)}</p>` : ''}`,
       foot: `<button class="primary" data-act="ex-save">Save</button>${s.id ? `<button class="plain ${d.hidden ? '' : 'redc'}" data-act="ex-hide">${d.hidden ? 'Show in lists again' : 'Hide exercise'}</button>` : ''}`,
     };
@@ -420,27 +448,27 @@ const SHEETS = {
 };
 const match = (name, q) => !q || name.toLowerCase().includes(q.trim().toLowerCase());
 
-/* ---------- chart: heaviest set per workout ---------- */
+/* ---------- chart: heaviest set or cardio minutes per workout ---------- */
 let chartData = null;
-function chart(h) {
+function chart(h, label, unit) {
   const W = 340, H = 150, l = 30, r = 12, t = 12, b = 22;
   const t0 = +asDate(h[0].date), t1 = +asDate(h.at(-1).date) || 1;
   let lo = Math.min(...h.map((x) => x.top)), hi = Math.max(...h.map((x) => x.top));
   const pad = Math.max((hi - lo) * 0.15, 1); lo = Math.max(0, Math.floor(lo - pad)); hi = Math.ceil(hi + pad);
   const X = (d) => l + ((+asDate(d) - t0) / Math.max(1, t1 - t0)) * (W - l - r), Y = (v) => t + (1 - (v - lo) / (hi - lo)) * (H - t - b);
-  const pts = h.map((x) => ({ x: X(x.date), y: Y(x.top), d: x }));
+  const pts = h.map((x) => ({ x: X(x.date), y: Y(x.top), d: x, unit }));
   chartData = pts;
   const last = pts.at(-1);
   const short = { day: 'numeric', month: 'short' };
-  return `<div class="card chart" style="margin-top:12px"><div class="chart-top num"><span>Heaviest set</span><span id="chart-tip">${chartTip(last)}</span></div>
-  <svg viewBox="0 0 ${W} ${H}" data-chart role="img" aria-label="Heaviest set per workout, from ${h[0].top} kg to ${h.at(-1).top} kg. Every value is listed below.">
+  return `<div class="card chart" style="margin-top:12px"><div class="chart-top num"><span>${label}</span><span id="chart-tip">${chartTip(last)}</span></div>
+  <svg viewBox="0 0 ${W} ${H}" data-chart role="img" aria-label="${label} per workout, from ${h[0].top} ${unit} to ${h.at(-1).top} ${unit}. Every value is listed below.">
   ${[lo, (lo + hi) / 2, hi].map((v) => `<line x1="${l}" x2="${W - r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l - 6}" y="${Y(v) + 4}" text-anchor="end">${L.round(v)}</text>`).join('')}
   <text x="${l}" y="${H - 4}">${fmtDate(h[0].date, short)}</text><text x="${W - r}" y="${H - 4}" text-anchor="end">${fmtDate(h.at(-1).date, short)}</text>
   <polyline points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="none" stroke="var(--tint)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
   <line id="chart-x" x1="${last.x}" x2="${last.x}" y1="${t}" y2="${H - b}" stroke="var(--ink3)" opacity="0"/>
   <circle id="chart-dot" cx="${last.x}" cy="${last.y}" r="5" fill="var(--tint)" stroke="var(--card)" stroke-width="2"/></svg></div>`;
 }
-const chartTip = (p) => `${fmtDate(p.d.date, { day: 'numeric', month: 'short' })} · ${p.d.top} kg`;
+const chartTip = (p) => `${fmtDate(p.d.date, { day: 'numeric', month: 'short' })} · ${p.d.top} ${p.unit}`;
 function chartMove(ev) {
   const svg = ev.target.closest?.('[data-chart]');
   if (!svg) return;
@@ -455,21 +483,22 @@ addEventListener('pointermove', chartMove); addEventListener('pointerdown', char
 
 /* ---------- actions ---------- */
 function saveExercise() {
-  const d = sheet.draft, min = L.parseNum(d.min), max = L.parseNum(d.max), step = L.parseNum(d.step), name = d.name.trim();
+  const d = sheet.draft, min = L.parseNum(d.min), max = L.parseNum(d.max), step = L.parseNum(d.step), name = d.name.trim(), cardio = L.isCardio(d);
   const clash = db.exercises.some((x) => x.id !== sheet.id && x.type === d.type && x.name.toLowerCase() === name.toLowerCase());
   sheet.err = !name ? 'Give the exercise a name.' : clash ? 'You already have an exercise with this name.'
-    : !(Number.isInteger(min) && Number.isInteger(max) && min > 0 && max >= min) ? 'Enter a rep range such as 4 to 8.'
+    : cardio ? null : !(Number.isInteger(min) && Number.isInteger(max) && min > 0 && max >= min) ? 'Enter a rep range such as 4 to 8.'
     : d.mode === 'step' && !(step > 0) ? 'Enter how many kg each step adds, or choose Uneven steps.' : null;
   if (sheet.err) return renderSheet();
   const typed = L.parseNum($('[data-weight]', sheetRoot)?.value);
-  const rec = { ...d, name, min, max, step: d.mode === 'step' ? step : null };
+  const { kind, ...lift } = d;
+  const rec = cardio ? { ...(sheet.id && { id: sheet.id }), name, type: 'cardio', kind, hidden: d.hidden } : { ...lift, name, min, max, step: d.mode === 'step' ? step : null };
   if (typed) L.learnWeight(rec, typed);
   const back = sheet.back;
   if (sheet.id) Object.assign(exById(sheet.id), rec);
   else { rec.id = uid(); db.exercises.push(rec); }
   persist(); gh.backup(exportData);
   exTab = rec.type;
-  if (back) { if (!sheet.id && back.type === rec.type) back.picked.push(rec.id); sheet = back; renderSheet(); render(); } else { closeSheet(); render(); }
+  if (back) { if (!sheet.id && back.picked && (cardio || back.type === rec.type)) back.picked.push(rec.id); sheet = back; renderSheet(); render(); } else { closeSheet(); render(); }
 }
 
 /** Two taps for anything that deletes. */
@@ -494,7 +523,7 @@ const ACT = {
     logging = true; persist(); closeSheet(); render();
     if (!adding) { scrollTo(0, 0); view.scrollTop = 0; } else $(`[data-ex="${openEx}"]`, view)?.scrollIntoView({ block: 'center' });
   },
-  resume: () => go(() => { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }),
+  resume: () => go(() => { logging = true; openEx = firstOpen(); }),
   leave: () => go(() => { logging = false; tab = 'home'; }),
   toggle: (id) => toggleCard(+id),
   up: (id) => glide(() => moveEntry(+id, +id - 1)),
@@ -516,9 +545,9 @@ const ACT = {
   'session-edit': () => { sheet.draft = structuredClone(db.sessions.find((x) => x.id === sheet.id)); renderSheet(); },
   'session-save': () => {
     const d = sheet.draft;
-    for (const e of d.entries) e.sets = e.sets.map((s) => (L.isLogged(s) ? s : { kg: null, reps: null }));
-    d.entries = d.entries.filter((e) => e.sets.some(L.isLogged));
-    if (!d.entries.length) return toast('Keep at least one set, or delete the workout.');
+    for (const e of d.entries) e.sets = e.sets.map((s) => (L.isDone(s) ? s : { kg: null, reps: null }));
+    d.entries = d.entries.filter(setsDone);
+    if (!d.entries.length) return toast('Keep at least one exercise, or delete the workout.');
     db.sessions[db.sessions.findIndex((x) => x.id === d.id)] = d;
     persist(); gh.backup(exportData); sheet = { name: 'session', id: d.id }; renderSheet(); render();
   },
@@ -526,8 +555,9 @@ const ACT = {
   'ex-tab': (id) => { exTab = id; render(); },
   exercise: (id) => openSheet({ name: 'exercise', id }),
   'ex-edit': () => { const ex = exById(sheet.id); sheet = { name: 'edit', id: ex.id, draft: structuredClone(ex), back: sheet }; renderSheet(); },
-  'new-ex': () => openSheet({ name: 'edit', back: sheet, draft: { name: sheet?.q || '', type: sheet?.type || exTab, min: 8, max: 12, mode: 'step', step: 2, weights: [], hidden: false } }),
+  'new-ex': () => openSheet({ name: 'edit', back: sheet, draft: { name: sheet?.q || '', type: sheet?.type || exTab, kind: 'treadmill', min: 8, max: 12, mode: 'step', step: 2, weights: [], hidden: false } }),
   'd-type': (id) => { sheet.draft.type = id; renderSheet(); },
+  'd-kind': (id) => { sheet.draft.kind = id; renderSheet(); },
   'd-mode': (id) => { sheet.draft.mode = id; sheet.err = null; renderSheet(); },
   'w-add': () => { const v = L.parseNum($('[data-weight]', sheetRoot).value); if (v) L.learnWeight(sheet.draft, v); renderSheet(); $('[data-weight]', sheetRoot).focus(); },
   'w-del': (id) => { sheet.draft.weights = sheet.draft.weights.filter((w) => w !== +id); renderSheet(); },
@@ -598,7 +628,8 @@ document.addEventListener('input', (ev) => {
   if (d.f) onSetInput(el);
   else if (d.d) sheet.draft[d.d] = el.value;
   else if ('date' in d) { if (el.value) sheet.draft.date = el.value; }
-  else if ('filter' in d) { sheet.q = el.value; sheetRoot.querySelectorAll('[data-name]').forEach((r) => { r.style.display = match(r.dataset.name, sheet.q) ? '' : 'none'; }); }
+  else if ('filter' in d) { sheet.q = el.value; sheetRoot.querySelectorAll('[data-name]').forEach((r) => { r.style.display = match(r.dataset.name, sheet.q) ? '' : 'none'; });
+    sheetRoot.querySelectorAll('[data-group]').forEach((g) => { g.style.display = [...g.querySelectorAll('[data-name]')].some((r) => r.style.display !== 'none') ? '' : 'none'; }); }
 });
 // Tapping a filled box selects it, so typing replaces the value.
 document.addEventListener('focusin', (ev) => { if (ev.target.matches('.box, .inp.short')) requestAnimationFrame(() => ev.target.select()); });
@@ -626,14 +657,14 @@ document.addEventListener('scroll', (e) => {
 }, { passive: true, capture: true });
 
 /* ---------- start ---------- */
-if (db.active) { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }
+if (db.active) { logging = true; openEx = firstOpen(); }
 render();
 gh.onChange(() => { if (sheet?.name === 'settings') renderSheet(); if (!logging && tab === 'home') render(); });
 gh.start(exportData, {
   localCount: () => db.sessions.length,
   onRemote: (d) => {
     if (db.active) return; // never interrupt a workout; the home screen shows that a choice is waiting
-    try { L.checkBackup(d); } catch { return toast("The backup on GitHub can't be read, so it was left alone."); }
+    try { d = { ...L.checkBackup(d), exercises: withCardio(d.exercises) }; } catch { return toast("The backup on GitHub can't be read, so it was left alone."); }
     const same = JSON.stringify([d.exercises, d.sessions]) === JSON.stringify([db.exercises, db.sessions]);
     if (same) { gh.accept(); gh.backup(exportData); return; }
     if (!db.sessions.length) { if (applyData(d, 'Backup restored')) gh.accept(); return; }

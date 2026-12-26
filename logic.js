@@ -11,6 +11,22 @@ export function parseNum(v) {
 
 export const round = (n) => Math.round(n * 100) / 100;
 export const isLogged = (s) => s != null && s.kg != null && s.reps != null && s.reps > 0;
+
+/** What each kind of cardio logs. Speed and resistance are different units, so they are separate fields and never compared. */
+export const FIELDS = { treadmill: ['time', 'incline', 'speed'], bike: ['time', 'resistance'] };
+export const isCardio = (ex) => ex.type === 'cardio';
+export const fieldsOf = (ex) => FIELDS[ex.kind] || FIELDS.treadmill;
+/** True for a finished lifting set or a cardio entry with a time. Strength numbers use isLogged, so cardio never affects them. */
+export const isDone = (s) => isLogged(s) || (s != null && s.time > 0);
+/** What was logged the last time this cardio exercise was done, or null. */
+export const lastCardio = (sessions, exerciseId) => cardioHistory(sessions, exerciseId).at(-1)?.sets[0] ?? null;
+/** Every time a cardio exercise was done, oldest first. `top` is the minutes. */
+export function cardioHistory(sessions, exerciseId) {
+  return newestFirst(sessions).reverse().flatMap((s) => s.entries
+    .filter((e) => e.exerciseId === exerciseId && e.sets.some((x) => x.time > 0))
+    .map((e) => ({ date: s.date, sessionId: s.id, sets: e.sets, top: e.sets.reduce((n, x) => n + (x.time || 0), 0) })));
+}
+
 export const emptySets = () => Array.from({ length: SETS }, () => ({ kg: null, reps: null }));
 
 /** Newest first. Same-day sessions keep the later-added one on top. */
@@ -107,8 +123,9 @@ export function elapsed(ms) {
 }
 
 const LONG_GAP = 15 * 60e3;
-/** When a workout ended. After a long gap (Finish forgotten), it ended at the last logged set. */
-export const endTime = (active, now) => (active.lastSetAt && now - active.lastSetAt > LONG_GAP ? active.lastSetAt : now);
+/** When a workout ended. Cardio may be typed in before it is done, so its minutes (cardioMs) extend the gap.
+ *  After a long gap (Finish forgotten), it ended at the last logged set. */
+export const endTime = (active, now) => (active.lastSetAt && now - active.lastSetAt > LONG_GAP + (active.cardioMs || 0) ? active.lastSetAt : now);
 
 /** "48 min", "1 h 05 min", or '' when the times aren't known (workouts from the spreadsheet). */
 export function duration(from, to) {
@@ -120,7 +137,7 @@ export function duration(from, to) {
 /** Throws with a readable message when a file isn't one of our backups. */
 export function checkBackup(d) {
   const ok = d && d.app === 'workout' && Array.isArray(d.exercises) && Array.isArray(d.sessions)
-    && d.exercises.every((x) => typeof x.id === 'string' && typeof x.name === 'string' && x.min > 0 && x.max >= x.min)
+    && d.exercises.every((x) => typeof x.id === 'string' && typeof x.name === 'string' && (isCardio(x) || (x.min > 0 && x.max >= x.min)))
     && d.sessions.every((s) => /^\d{4}-\d\d-\d\d$/.test(s.date) && Array.isArray(s.entries)
       && s.entries.every((e) => Array.isArray(e.sets) && d.exercises.some((x) => x.id === e.exerciseId)));
   if (!ok) throw new Error('This file is not a workout backup.');
