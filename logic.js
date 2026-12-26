@@ -140,8 +140,22 @@ export function checkBackup(d) {
     && d.exercises.every((x) => typeof x.id === 'string' && typeof x.name === 'string' && (isCardio(x) || (x.min > 0 && x.max >= x.min)))
     && d.sessions.every((s) => /^\d{4}-\d\d-\d\d$/.test(s.date) && Array.isArray(s.entries)
       && s.entries.every((e) => Array.isArray(e.sets) && d.exercises.some((x) => x.id === e.exerciseId)));
-  if (!ok) throw new Error('This file is not a workout backup.');
+  const weights = d?.weights === undefined || (Array.isArray(d.weights) && d.weights.every((w) => /^\d{4}-\d\d-\d\d$/.test(w?.date) && w.kg > 0));
+  if (!ok || !weights) throw new Error('This file is not a workout backup.');
   return d;
+}
+
+/* ---------- body weight: [{ date, kg }], oldest first, one per day ---------- */
+export const WEIGH_EVERY = 7;
+export const setWeight = (list, date, kg) => [...list.filter((w) => w.date !== date), { date, kg: Math.round(kg * 10) / 10 }].sort((a, b) => a.date.localeCompare(b.date));
+/** True a week after the last weigh-in. Before the first one nothing is due. */
+export const weighDue = (list, today) => list.length > 0 && daysBetween(list.at(-1).date, today) >= WEIGH_EVERY;
+/** The latest weight against the weigh-in closest to 4 weeks before it, or null when there is nothing to compare. */
+export function weightChange(list) {
+  if (list.length < 2) return null;
+  const last = list.at(-1), off = (w) => Math.abs(daysBetween(w.date, last.date) - 28);
+  const from = list.slice(0, -1).reduce((a, w) => (off(w) <= off(a) ? w : a));
+  return { kg: Math.round((last.kg - from.kg) * 10) / 10, since: from.date };
 }
 
 /* ---------- home dashboard ---------- */

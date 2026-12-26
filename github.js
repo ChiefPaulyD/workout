@@ -107,7 +107,7 @@ export async function check() {
       else if (e instanceof SyntaxError) onRemote(null);
       return;
     }
-    if (remote && !(Array.isArray(remote.sessions) && !remote.sessions.length)) { set({ conflict: true }); onRemote(remote); return; }
+    if (remote && !(Array.isArray(remote.sessions) && !remote.sessions.length && !remote.weights?.length)) { set({ conflict: true }); onRemote(remote); return; }
     accept();
     if (localCount()) set({ pending: true });
   }

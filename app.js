@@ -128,10 +128,32 @@ function dashboard() {
   const badge = ({ ex, sets }) => (sets.some((x) => x.to == null) ? 'Go heavier' : ex.mode === 'step' ? `+${ex.step} kg` : sets.length === 1 ? `${sets[0].from} → ${sets[0].to} kg` : 'Next weight');
   const row = (ex, sub, end = '') => `<button class="row" data-act="exercise" data-id="${esc(ex.id)}"><span class="grow"><span class="title">${esc(ex.name)}</span><br><span class="sub num">${sub}</span></span>${end}</button>`;
   return `<div class="tiles"><div class="card"><b class="num">${n.month}</b><span class="sub">this month</span></div><div class="card"><b class="num">${n.year}</b><span class="sub">this year</span></div></div>
+  ${weightCard()}
   <div class="card pad"><b class="lab">Strength</b><div class="sub">Last 4 weeks against the 4 before</div><div class="duo">${change('upper')}${change('lower')}</div>${trends.map(([t, p]) => trendLine(t, p)).join('')}</div>
   <div class="card pad"><b class="lab">Workouts per month</b><div class="bars">${months.map((m) => `<div class="${m.month === now.slice(0, 7) ? 'now' : ''}"><em>${m.n}</em><i style="height:${Math.max(2, Math.round((m.n / top) * 65))}px"></i><span>${monthName(m.month)}</span></div>`).join('')}</div></div>
   ${up.length ? `<h2>Moving up next time</h2><div class="card">${up.map((x) => row(x.ex, joinSets(x.sets.map((y) => y.set)), `<span class="kg num">${badge(x)}</span>`)).join('')}</div>` : ''}
   ${stuck.length ? `<h2>Stuck</h2><div class="card">${stuck.map((x) => row(x.ex, `No new best since ${fmtDate(x.since, { day: 'numeric', month: 'short' })}`)).join('')}</div>` : ''}`;
+}
+
+const kgText = (w) => `${w.kg.toFixed(1)} kg`;
+function weightCard() {
+  const all = db.weights, last = all.at(-1);
+  if (!last) return `<div class="card"><button class="row" data-act="weight"><span class="grow">Weight<br><span class="sub">Add your first weigh-in</span></span><span class="tintc">Add</span></button></div>`;
+  const c = L.weightChange(all), short = { day: 'numeric', month: 'short' };
+  const change = !c ? fmtDate(last.date, short) : `${c.kg ? `${c.kg > 0 ? '+' : '−'}${Math.abs(c.kg).toFixed(1)} kg` : 'No change'} since ${fmtDate(c.since, short)}`;
+  const due = L.weighDue(all, today());
+  return `<button class="card pad weight" data-act="weight"><span class="wtop"><b class="lab">Weight</b>${due ? '<span class="due">Weigh-in due</span><span class="tintc">Add</span>' : `<span class="chev">${icon('chev', 18)}</span>`}</span>
+  <span class="wnow num"><b>${kgText(last)}</b><span class="sub">${change}</span></span>${weightLine(all.filter((w) => L.daysBetween(w.date, today()) <= 183))}</button>`;
+}
+/** One line with a dot for each weigh-in of the last 6 months. */
+function weightLine(p) {
+  if (p.length < 2) return '';
+  const W = 326, H = 104, l = 30, r = 6, t = 8, b = 8, kg = p.map((w) => w.kg);
+  let lo = Math.floor(Math.min(...kg)), hi = Math.ceil(Math.max(...kg));
+  if (hi - lo < 2) { lo -= 1; hi += 1; }
+  const days = L.daysBetween(p[0].date, p.at(-1).date), X = (w) => l + (L.daysBetween(p[0].date, w.date) / days) * (W - l - r), Y = (v) => t + ((hi - v) / (hi - lo)) * (H - t - b);
+  const at = p.map((w) => [X(w).toFixed(1), Y(w.kg).toFixed(1)]), short = { day: 'numeric', month: 'short' };
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weight from ${kgText(p[0])} to ${kgText(p.at(-1))} since ${fmtDate(p[0].date, short)}">${[lo, hi].map((v) => `<path d="M${l} ${Y(v)}H${W}" stroke="var(--line)"/><text x="${l - 8}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('')}<polyline points="${at.map((a) => a.join()).join(' ')}" fill="none" stroke="var(--tint)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${at.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === at.length - 1 ? 5 : 3.5}" fill="var(--tint)" stroke="var(--card)" stroke-width="1.5"/>`).join('')}</svg><span class="ends wends"><span>${fmtDate(p[0].date, short)}</span><span>${fmtDate(p.at(-1).date, short)}</span></span>`;
 }
 
 function homeView() {
@@ -142,7 +164,7 @@ function homeView() {
   ${db.active ? `<div class="card gap"><button class="row" data-act="resume">${ring(doneCount(), db.active.entries.length)}<span class="grow"><b>${cap(db.active.type)} in progress</b><br><span class="sub">${doneCount()} of ${plural(db.active.entries.length, 'exercise')} done</span></span><span class="tintc">Continue</span></button></div>` : ''}
   ${notice ? `<div class="card gap"><button class="row" data-act="${notice[0]}"><span class="grow">${notice[1]}<br><span class="sub">${notice[2]}</span></span><span class="tintc">${notice[3]}</span></button></div>` : ''}
   ${db.sessions.length ? dashboard()
-    : `<div class="card empty">Tap + to log your first workout.</div><h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.connected ? '' : '<button class="row tintc" data-act="gh-key">Restore from GitHub</button>'}</div>`}`;
+    : `<div class="card empty">Tap + to log your first workout.</div><h2>Bring in your history</h2><div class="card"><button class="row" data-act="import"><span class="grow">Import a backup file<br><span class="sub">Choose workout-history.json to load your spreadsheet</span></span><span class="chev">${icon('chev', 18)}</span></button>${st.connected ? '' : '<button class="row tintc" data-act="gh-key">Restore from GitHub</button>'}</div><div class="gap"></div>${weightCard()}`}`;
 }
 
 function historyView() {
@@ -423,6 +445,22 @@ const SHEETS = {
       foot: `<button class="primary" data-act="ex-save">Save</button>${s.id ? `<button class="plain ${d.hidden ? '' : 'redc'}" data-act="ex-hide">${d.hidden ? 'Show in lists again' : 'Hide exercise'}</button>` : ''}`,
     };
   },
+  weight(s) {
+    const all = db.weights, last = all.at(-1);
+    return {
+      title: 'Weight', tall: true, // tall, so the box and Save stay above the keyboard
+      body: `<div class="card pad weigh"><label class="sub" for="kg">Today, ${fmtDate(today())}</label><div class="wbox num"><input id="kg" class="box" inputmode="decimal" autocomplete="off" maxlength="5" data-d="kg" value="${esc(s.draft.kg)}" placeholder="${last ? last.kg.toFixed(1) : ''}" aria-label="Your weight in kg"><span>kg</span></div>
+      ${s.err ? `<p class="err" role="alert" style="margin:0 0 12px">${esc(s.err)}</p>` : ''}<button class="primary" data-act="weight-save">Save</button></div>
+      ${all.length ? `<h2>Weigh-ins</h2><div class="card">${[...all].reverse().map((w) => `<button class="row" data-act="weigh-edit" data-id="${w.date}"><span class="grow">${fmtDate(w.date, { day: 'numeric', month: 'short', year: 'numeric' })}</span><span class="num">${kgText(w)}</span><span class="chev">${icon('chev', 18)}</span></button>`).join('')}</div>` : ''}`,
+    };
+  },
+  weighin(s) {
+    return {
+      title: 'Edit weigh-in', tall: true,
+      body: `<div class="card"><label class="row"><span class="grow">Date</span><input class="inp" type="date" data-d="date" max="${today()}" value="${esc(s.draft.date)}"></label><label class="row"><span class="grow">Weight in kg</span><input class="inp short num" style="flex-basis:72px" inputmode="decimal" maxlength="5" data-d="kg" value="${esc(s.draft.kg)}"></label></div>
+      ${s.err ? `<p class="err" role="alert" style="margin-top:12px">${esc(s.err)}</p>` : ''}<button class="primary" style="margin-top:16px" data-act="weight-save">Save</button><button class="plain redc" data-act="weigh-delete">${s.sure ? 'Tap again to delete' : 'Delete weigh-in'}</button>`,
+    };
+  },
   settings() {
     const st = gh.status(), when = (d) => new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     return {
@@ -501,12 +539,34 @@ function saveExercise() {
   if (back) { if (!sheet.id && back.picked && (cardio || back.type === rec.type)) back.picked.push(rec.id); sheet = back; renderSheet(); render(); } else { closeSheet(); render(); }
 }
 
+/** Back to the list after changing a weigh-in; today's box follows the change. */
+function weighBack(back) {
+  sheet = back; sheet.err = null;
+  sheet.draft.kg = db.weights.find((w) => w.date === today())?.kg.toFixed(1) ?? '';
+  renderSheet(); render();
+}
+
 /** Two taps for anything that deletes. */
 const sure = () => { if (sheet.sure) return true; sheet.sure = true; renderSheet(); return false; };
 
 const ACT = {
   tab: (id) => go(() => { tab = id; }),
   settings: () => openSheet({ name: 'settings' }),
+  weight: () => {
+    const now = db.weights.find((w) => w.date === today());
+    openSheet({ name: 'weight', draft: { date: today(), kg: now ? now.kg.toFixed(1) : '' } });
+    $('#kg').focus({ preventScroll: true }); // opens the keyboard straight away
+  },
+  'weight-save': () => {
+    const { date, kg: typed } = sheet.draft, kg = L.parseNum(typed), { old, back } = sheet;
+    sheet.err = !(kg >= 20 && kg <= 400) ? 'Enter your weight in kg, such as 82.4.' : !date || date > today() ? 'Choose a date up to today.' : null;
+    if (sheet.err) return renderSheet();
+    db.weights = L.setWeight(db.weights.filter((w) => w.date !== old), date, kg);
+    persist(); gh.backup(exportData);
+    if (back) weighBack(back); else { closeSheet(); render(); toast('Weight saved'); }
+  },
+  'weigh-edit': (id) => { sheet = { name: 'weighin', old: id, back: sheet, draft: { date: id, kg: db.weights.find((w) => w.date === id).kg.toFixed(1) } }; renderSheet(); },
+  'weigh-delete': () => { if (sure()) { const { old, back } = sheet; db.weights = db.weights.filter((w) => w.date !== old); persist(); gh.backup(exportData); weighBack(back); } },
   close: () => { if (sheet?.back) { sheet = sheet.back; renderSheet(); } else closeSheet(); },
   theme: (id) => { theme.set(id); renderSheet(); },
   plus: () => { if (db.active) ACT.add(); else menu(!document.body.classList.contains('menu-open')); },
@@ -611,7 +671,7 @@ function importFile() {
     try {
       const d = L.checkBackup(JSON.parse(await inp.files[0].text()));
       const run = () => { if (applyData(d, `Imported ${plural(d.sessions.length, 'workout')}`)) gh.backup(exportData); };
-      if (db.sessions.length || db.active) openSheet({ name: 'confirm', title: 'Replace your data?', text: `The file has ${describe(d)}. This device has ${describe(db)}, which will be replaced.`, yes: 'Replace', onYes: run });
+      if (db.sessions.length || db.weights.length || db.active) openSheet({ name: 'confirm', title: 'Replace your data?', text: `The file has ${describe(d)}. This device has ${describe(db)}, which will be replaced.`, yes: 'Replace', onYes: run });
       else { if (sheet) closeSheet(); run(); }
     } catch { toast("That file isn't a workout backup."); }
   };
@@ -656,18 +716,21 @@ document.addEventListener('scroll', (e) => {
   else if (el.matches('.sheet-body')) el.parentNode.classList.toggle('scrolled', el.scrollTop > 4);
 }, { passive: true, capture: true });
 
+// Reopened on a later day: bring dates and "Weigh-in due" up to date.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !logging && !sheet) render(); });
+
 /* ---------- start ---------- */
 if (db.active) { logging = true; openEx = firstOpen(); }
 render();
 gh.onChange(() => { if (sheet?.name === 'settings') renderSheet(); if (!logging && tab === 'home') render(); });
 gh.start(exportData, {
-  localCount: () => db.sessions.length,
+  localCount: () => db.sessions.length + db.weights.length,
   onRemote: (d) => {
     if (db.active) return; // never interrupt a workout; the home screen shows that a choice is waiting
     try { d = { ...L.checkBackup(d), exercises: withCardio(d.exercises) }; } catch { return toast("The backup on GitHub can't be read, so it was left alone."); }
-    const same = JSON.stringify([d.exercises, d.sessions]) === JSON.stringify([db.exercises, db.sessions]);
+    const same = JSON.stringify([d.exercises, d.sessions, d.weights || []]) === JSON.stringify([db.exercises, db.sessions, db.weights]);
     if (same) { gh.accept(); gh.backup(exportData); return; }
-    if (!db.sessions.length) { if (applyData(d, 'Backup restored')) gh.accept(); return; }
+    if (!db.sessions.length && !db.weights.length) { if (applyData(d, 'Backup restored')) gh.accept(); return; }
     openSheet({ name: 'confirm', title: 'Backup found', text: `GitHub has ${describe(d)}. This device has ${describe(db)}. Which one do you want to keep?`, yes: 'Keep this device', no: 'Use GitHub backup',
       onYes: () => { gh.accept(); gh.backup(exportData); }, onNo: () => { if (applyData(d, 'Backup restored')) { gh.accept(); gh.backup(exportData); } } });
   },
