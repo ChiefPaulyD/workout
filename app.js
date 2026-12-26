@@ -44,6 +44,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const range = (ex) => `${ex.min}–${ex.max} reps`;
 const setText = (s) => (L.isLogged(s) ? `${s.kg} kg × ${s.reps}` : '–');
 
+const still = matchMedia('(prefers-reduced-motion: reduce)');
 let tab = 'home', logging = false, exTab = 'upper', openEx = null, pillOpen = false, sheet = null, sheetReturn = null;
 
 function persist() {
@@ -75,13 +76,20 @@ function render() {
   renderPill();
 }
 const lastOf = (t) => L.newestFirst(db.sessions).find((s) => s.type === t)?.date;
-let dockDrawn = null;
+const TABS = [['home', 'bell', 'Workout'], ['history', 'clock', 'History'], ['exercises', 'list', 'Exercises']];
+let menuDrawn = null;
 function renderDock() {
-  const key = JSON.stringify([tab, !!db.active, today(), lastOf('upper'), lastOf('lower')]);
-  if (key === dockDrawn) return;
-  dockDrawn = key;
-  $('#tabs').innerHTML = [['home', 'bell', 'Workout'], ['history', 'clock', 'History'], ['exercises', 'list', 'Exercises']]
-    .map(([id, ic, label]) => `<button data-act="tab" data-id="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`).join('');
+  const bar = $('#tabs'), at = TABS.findIndex(([id]) => id === tab);
+  // The bar is drawn once, so the highlight can slide from one button to the next.
+  if (!bar.children.length) bar.innerHTML = `<i id="thumb"></i>${TABS.map(([id, ic, label]) => `<button data-act="tab" data-id="${id}">${icon(ic)}${label}</button>`).join('')}`;
+  const thumb = $('#thumb'), moved = thumb.dataset.at && thumb.dataset.at !== `${at}`;
+  thumb.dataset.at = at;
+  thumb.style.translate = `${at * 100}% 0`;
+  if (moved && !still.matches) thumb.animate([{ scale: '1 1' }, { scale: '1.14 .92', offset: .35 }, { scale: '1 1' }], { duration: 420, easing: 'ease-out' });
+  for (const b of bar.querySelectorAll('button')) { if (b.dataset.id === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  const key = JSON.stringify([!!db.active, today(), lastOf('upper'), lastOf('lower')]);
+  if (key === menuDrawn) return;
+  menuDrawn = key;
   $('#plus').setAttribute('aria-label', db.active ? 'Add exercise to this workout' : 'Start a workout');
   $('#menu').innerHTML = ['upper', 'lower'].map((t) => `<button data-act="new" data-id="${t}">${bodyIcon(t)}<span><b>${cap(t)}</b><span class="sub">${ago(lastOf(t))}</span></span></button>`).join('');
 }
@@ -191,7 +199,6 @@ function workoutView() {
 }
 
 /* ---------- card movement ---------- */
-const still = matchMedia('(prefers-reduced-motion: reduce)');
 const cards = () => [...view.querySelectorAll('.ex')];
 const ease = { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' };
 /** Redraws the workout; cards glide from where they were. */
@@ -285,9 +292,23 @@ function finishWorkout() {
 }
 
 /* ---------- sheets ---------- */
-function openSheet(s) { if (!sheet) sheetReturn = document.activeElement; sheet = s; renderSheet(true); }
+let leaving; // timer while a closed sheet is still sliding away
+function openSheet(s) {
+  clearTimeout(leaving); sheetRoot.inert = false;
+  if (!sheet) sheetReturn = document.activeElement;
+  sheet = s; renderSheet(true);
+}
 function closeSheet() {
-  sheet = null; sheetRoot.innerHTML = ''; document.body.classList.remove('locked');
+  sheet = null; document.body.classList.remove('locked');
+  const box = $('.sheet', sheetRoot);
+  if (!box || still.matches) sheetRoot.innerHTML = '';
+  else if (!sheetRoot.inert) { // slide away from wherever it is now, even halfway through opening
+    const out = { duration: 300, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'forwards' }, scrim = $('.scrim', sheetRoot);
+    sheetRoot.inert = true;
+    box.animate([{ transform: getComputedStyle(box).transform }, { transform: 'translateY(100%)' }], out);
+    scrim.animate([{ opacity: getComputedStyle(scrim).opacity }, { opacity: 0 }], out);
+    leaving = setTimeout(() => { sheetRoot.innerHTML = ''; sheetRoot.inert = false; }, 300);
+  }
   for (const el of [view, $('#dock'), $('#bar')]) el.inert = false;
   if (sheetReturn?.isConnected) sheetReturn.focus({ preventScroll: true });
 }
@@ -459,7 +480,7 @@ const ACT = {
   settings: () => openSheet({ name: 'settings' }),
   close: () => { if (sheet?.back) { sheet = sheet.back; renderSheet(); } else closeSheet(); },
   theme: (id) => { theme.set(id); renderSheet(); },
-  plus: () => { if (db.active) { ACT.resume(); ACT.add(); } else menu(!document.body.classList.contains('menu-open')); },
+  plus: () => { if (db.active) ACT.add(); else menu(!document.body.classList.contains('menu-open')); },
   'menu-close': () => menu(false),
   new: (type) => { menu(false); openSheet({ name: 'pick', type, picked: [] }); },
   add: () => openSheet({ name: 'pick', type: db.active.type, picked: [], adding: true }),
