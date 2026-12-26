@@ -597,7 +597,12 @@ if (vv) {
   };
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 }
-view.addEventListener('scroll', () => $('#bar').classList.toggle('edge', view.scrollTop > 4), { passive: true });
+document.addEventListener('scroll', (e) => {
+  const el = e.target;
+  if (el === document) document.body.classList.toggle('scrolled', scrollY > 4);
+  else if (el === view) $('#bar').classList.toggle('edge', view.scrollTop > 4);
+  else if (el.matches('.sheet-body')) el.parentNode.classList.toggle('scrolled', el.scrollTop > 4);
+}, { passive: true, capture: true });
 
 /* ---------- start ---------- */
 if (db.active) { logging = true; openEx = Math.max(0, db.active.entries.findIndex((e) => setsDone(e) < L.SETS)); }

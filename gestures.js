@@ -59,7 +59,7 @@ export function cardGestures(view, { onReorder, onUsed }) {
     const secs = [...view.querySelectorAll('.ex')], top0 = view.getBoundingClientRect().top;
     const box = secs.map((s) => ({ top: s.getBoundingClientRect().top - top0 + view.scrollTop, h: s.offsetHeight }));
     const from = secs.indexOf(sec);
-    Object.assign(g, { mode: 'drag', secs, box, from, to: from, now: g.y, grab: clamp(g.y - sec.getBoundingClientRect().top, 0, box[from].h) });
+    Object.assign(g, { mode: 'drag', header: parseFloat(getComputedStyle(view).scrollPaddingTop) || 0, secs, box, from, to: from, now: g.y, grab: clamp(g.y - sec.getBoundingClientRect().top, 0, box[from].h) });
     try { sec.setPointerCapture(g.id); } catch { /* finger already gone */ }
     sec.classList.add('lifted');
     onUsed();
@@ -69,8 +69,8 @@ export function cardGestures(view, { onReorder, onUsed }) {
   function frame() {
     if (g?.mode !== 'drag') return;
     if (!g.moved) { g.sec.style.transform = 'scale(1.03)'; requestAnimationFrame(frame); return; }
-    const { sec, secs, box, from, grab, now } = g, v = view.getBoundingClientRect(), h = box[from].h;
-    if (now < v.top + EDGE) view.scrollTop -= Math.ceil((v.top + EDGE - now) / 7);
+    const { sec, secs, box, from, grab, now } = g, v = view.getBoundingClientRect(), h = box[from].h, edge = v.top + g.header + EDGE;
+    if (now < edge) view.scrollTop -= Math.ceil((edge - now) / 7);
     else if (now > v.bottom - EDGE) view.scrollTop += Math.ceil((now - v.bottom + EDGE) / 7);
     const last = box.at(-1), y = clamp(now - grab - v.top + view.scrollTop, box[0].top - 10, last.top + last.h - h + 10);
     sec.style.transform = `translateY(${y - box[from].top}px) scale(1.03)`;
